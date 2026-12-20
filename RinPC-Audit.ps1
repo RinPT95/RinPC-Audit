@@ -1,14 +1,12 @@
 <#
 .SYNOPSIS
-    RinPC-Audit - Cong cu Kiem tra Nghiem thu Phan cung, Ban quyen Phan mem & Quet Bao mat May tinh Toan dien
+    He thong Kiem tra, Nghiem thu Phan cung, Ban quyen Phan mem & Quet Bao mat May tinh Toan dien
 .DESCRIPTION
-    Ho tro Windows PowerShell 5.1 va PowerShell 7+.
-    1. Chay Offline qua file RinPC-Audit.ps1 hoac CHAY_KIEM_TRA_MAY_1CLICK.bat
-    2. Chay Online truc tiep 1 lenh qua CMD / PowerShell (irm ... | iex)
+    Ho tro Windows PowerShell 5.1, PowerShell 7+ va CMD.
+    1. Chay Offline qua file .ps1 hoac CHAY_KIEM_TRA_MAY_1CLICK.bat
+    2. Chay Online truc tiep 1 lenh qua CMD / PowerShell (irm rinpt95.github.io/pc|iex)
     3. Xuat Bien ban Nghiem thu hoan chinh ra Microsoft Word (.docx OpenXML, khong can cai san Office)
 .NOTES
-    Version   : 1.0.0
-    Discipline: CLAUDE.md (Inherited from RinKey Ecosystem)
     Copyright : Copyright (C) - Tien Pham - BQLDA DTXD Cong trinh Nong Nghiep TP Dong Nai
 #>
 [CmdletBinding()]
@@ -45,14 +43,147 @@ function U {
     })
 }
 
+$Script:IsWindowsOs = ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
+
+function Enable-Win32ConsoleUtf8AndFont {
+    param([switch]$CompileOnly)
+    if ((-not $Script:IsWindowsOs) -and (-not $CompileOnly)) { return }
+    $cs = @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class RinWin32Console {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetConsoleOutputCP(uint wCodePageID);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetConsoleCP(uint wCodePageID);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GetStdHandle(int nStdHandle);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr hObject);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct CONSOLE_FONT_INFOEX {
+        public uint cbSize;
+        public uint nFont;
+        public short dwFontSizeX;
+        public short dwFontSizeY;
+        public uint FontFamily;
+        public uint FontWeight;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string FaceName;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool GetCurrentConsoleFontEx(IntPtr hConsoleOutput, bool bMaximumWindow, ref CONSOLE_FONT_INFOEX lpConsoleCurrentFontEx);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SetCurrentConsoleFontEx(IntPtr hConsoleOutput, bool bMaximumWindow, ref CONSOLE_FONT_INFOEX lpConsoleCurrentFontEx);
+
+    public static void ConfigureUtf8AndVietnameseFont() {
+        try {
+            SetConsoleOutputCP(65001);
+            SetConsoleCP(65001);
+        } catch { }
+
+        IntPtr hConOut = IntPtr.Zero;
+        bool closeHandle = false;
+        try {
+            hConOut = CreateFileW("CONOUT$", 0xC0000000u, 3u, IntPtr.Zero, 3u, 0u, IntPtr.Zero);
+            if (hConOut != IntPtr.Zero && hConOut != new IntPtr(-1)) {
+                closeHandle = true;
+            } else {
+                hConOut = GetStdHandle(-11);
+            }
+            if (hConOut == IntPtr.Zero || hConOut == new IntPtr(-1)) {
+                return;
+            }
+
+            CONSOLE_FONT_INFOEX cur = new CONSOLE_FONT_INFOEX();
+            cur.cbSize = (uint)Marshal.SizeOf(typeof(CONSOLE_FONT_INFOEX));
+            short targetY = 16;
+            string currentFace = "";
+            bool isTrueType = false;
+            if (GetCurrentConsoleFontEx(hConOut, false, ref cur)) {
+                if (cur.FaceName != null) { currentFace = cur.FaceName.Trim(); }
+                isTrueType = ((cur.FontFamily & 4u) != 0u);
+                if (cur.dwFontSizeY >= 14 && cur.dwFontSizeY <= 48) {
+                    targetY = cur.dwFontSizeY;
+                }
+            }
+
+            bool alreadyGood = isTrueType && (
+                currentFace.Equals("Consolas", StringComparison.OrdinalIgnoreCase) ||
+                currentFace.StartsWith("Cascadia", StringComparison.OrdinalIgnoreCase) ||
+                currentFace.StartsWith("Courier New", StringComparison.OrdinalIgnoreCase) ||
+                currentFace.StartsWith("JetBrains", StringComparison.OrdinalIgnoreCase)
+            );
+
+            if (!alreadyGood) {
+                CONSOLE_FONT_INFOEX info = new CONSOLE_FONT_INFOEX();
+                info.cbSize = (uint)Marshal.SizeOf(typeof(CONSOLE_FONT_INFOEX));
+                info.nFont = 0;
+                info.dwFontSizeX = 0;
+                info.dwFontSizeY = targetY;
+                info.FontFamily = 54u;
+                info.FontWeight = 400u;
+                info.FaceName = "Consolas";
+                if (!SetCurrentConsoleFontEx(hConOut, false, ref info)) {
+                    info.FaceName = "Courier New";
+                    SetCurrentConsoleFontEx(hConOut, false, ref info);
+                }
+            }
+        } catch {
+        } finally {
+            if (closeHandle && hConOut != IntPtr.Zero && hConOut != new IntPtr(-1)) {
+                CloseHandle(hConOut);
+            }
+        }
+    }
+}
+"@
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    try {
+        if (-not ("RinWin32Console" -as [type])) {
+            Add-Type -TypeDefinition $cs -ErrorAction SilentlyContinue | Out-Null
+        }
+        if ((-not $CompileOnly) -and $Script:IsWindowsOs -and ("RinWin32Console" -as [type])) {
+            [RinWin32Console]::ConfigureUtf8AndVietnameseFont()
+        }
+    } catch {
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+}
+
 function Initialize-ConsoleUtf8 {
+    Enable-Win32ConsoleUtf8AndFont
     try {
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
         [Console]::OutputEncoding = $utf8NoBom
         [Console]::InputEncoding  = $utf8NoBom
         $global:OutputEncoding    = $utf8NoBom
     } catch {
-        # Non-interactive host or redirected stream
+    }
+    try {
+        if ($Host -and $Host.UI -and $Host.UI.RawUI) {
+            $Host.UI.RawUI.WindowTitle = (U "H\u1EC7 th\u1ED1ng Ki\u1EC3m tra, Nghi\u1EC7m thu & B\u1EA3o m\u1EADt M\u00E1y t\u00EDnh To\u00E0n di\u1EC7n")
+        }
+    } catch {
     }
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -62,11 +193,8 @@ function Initialize-ConsoleUtf8 {
 
 Initialize-ConsoleUtf8
 
-$Script:ToolName       = "RINPC-AUDIT"
-$Script:ToolVersion    = "1.0.0"
 $Script:CopyrightText  = U "Copyright \u00A9 - Ti\u1EBFn Ph\u1EA1m - BQLDA \u0110TXD C\u00F4ng tr\u00ECnh N\u00F4ng Nghi\u1EC7p TP \u0110\u1ED3ng Nai"
 $Script:AuthorOrg      = U "Ti\u1EBFn Ph\u1EA1m - BQLDA \u0110TXD C\u00F4ng tr\u00ECnh N\u00F4ng Nghi\u1EC7p TP \u0110\u1ED3ng Nai"
-$Script:IsWindowsOs    = ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
 $Script:RootScriptText = ""
 if ($MyInvocation.MyCommand -and $MyInvocation.MyCommand.ScriptBlock) {
     $Script:RootScriptText = $MyInvocation.MyCommand.ScriptBlock.ToString()
@@ -158,9 +286,11 @@ public static class RinTokenPrivilege {
     }
 }
 "@
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
     try {
         if (-not ("RinTokenPrivilege" -as [type])) {
-            Add-Type -TypeDefinition $csharp -ErrorAction Stop | Out-Null
+            Add-Type -TypeDefinition $csharp -ErrorAction SilentlyContinue | Out-Null
         }
         $ok1 = [RinTokenPrivilege]::EnablePrivilege("SeBackupPrivilege")
         $ok2 = [RinTokenPrivilege]::EnablePrivilege("SeSecurityPrivilege")
@@ -168,6 +298,8 @@ public static class RinTokenPrivilege {
         return ($ok1 -or $ok2 -or $ok3)
     } catch {
         return $false
+    } finally {
+        $ErrorActionPreference = $oldEap
     }
 }
 
@@ -189,8 +321,8 @@ function Request-AdminElevation {
         $saved = $false
         if (-not [string]::IsNullOrWhiteSpace($Script:RootScriptText) -and $Script:RootScriptText.Length -gt 1024) {
             try {
-                $asciiEnc = New-Object System.Text.ASCIIEncoding
-                [System.IO.File]::WriteAllText($targetScript, $Script:RootScriptText, $asciiEnc)
+                $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+                [System.IO.File]::WriteAllText($targetScript, $Script:RootScriptText, $utf8Bom)
                 $saved = $true
             } catch {
                 $saved = $false
@@ -249,7 +381,7 @@ function Request-AdminElevation {
 }
 
 # ---------------------------------------------------------------------------
-# 3. SAFE WMI/CIM, FORMATTING & TEXT HELPERS
+# 3. SAFE WMI/CIM, NUMERIC CONVERTERS & TEXT HELPERS (ZERO RED ERROR LEAKS)
 # ---------------------------------------------------------------------------
 function Get-SafeCim {
     param(
@@ -258,32 +390,38 @@ function Get-SafeCim {
         [string]$Filter = ""
     )
     if (-not $Script:IsWindowsOs) { return @() }
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
     try {
-        $params = @{
-            ClassName   = $ClassName
-            Namespace   = $Namespace
-            ErrorAction = "Stop"
+        if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
+            $params = @{
+                ClassName   = $ClassName
+                Namespace   = $Namespace
+                ErrorAction = "SilentlyContinue"
+            }
+            if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+                $params["Filter"] = $Filter
+            }
+            $res = @(Get-CimInstance @params 2>$null)
+            return $res
         }
-        if (-not [string]::IsNullOrWhiteSpace($Filter)) {
-            $params["Filter"] = $Filter
-        }
-        $res = @(Get-CimInstance @params)
-        return $res
-    } catch {
-        try {
+        if (Get-Command Get-WmiObject -ErrorAction SilentlyContinue) {
             $wmiParams = @{
                 Class       = $ClassName
                 Namespace   = $Namespace
-                ErrorAction = "Stop"
+                ErrorAction = "SilentlyContinue"
             }
             if (-not [string]::IsNullOrWhiteSpace($Filter)) {
                 $wmiParams["Filter"] = $Filter
             }
-            $res2 = @(Get-WmiObject @wmiParams)
+            $res2 = @(Get-WmiObject @wmiParams 2>$null)
             return $res2
-        } catch {
-            return @()
         }
+        return @()
+    } catch {
+        return @()
+    } finally {
+        $ErrorActionPreference = $oldEap
     }
 }
 
@@ -308,6 +446,54 @@ function Get-PropValue {
     } catch {
     }
     return $Default
+}
+
+function To-Int64 {
+    param([AllowNull()]$Val, [int64]$Default = 0)
+    if ($null -eq $Val) { return $Default }
+    try {
+        if ($Val -is [int64])  { return $Val }
+        if ($Val -is [int32])  { return [int64]$Val }
+        if ($Val -is [uint32]) { return [int64]$Val }
+        if ($Val -is [uint16]) { return [int64]$Val }
+        if ($Val -is [int16])  { return [int64]$Val }
+        if ($Val -is [byte])   { return [int64]$Val }
+        if ($Val -is [uint64]) {
+            if ($Val -gt [uint64][int64]::MaxValue) { return [int64]::MaxValue }
+            return [int64]$Val
+        }
+        $s = ([string]$Val).Trim()
+        if ([string]::IsNullOrEmpty($s)) { return $Default }
+        $parsed = [int64]0
+        if ([int64]::TryParse($s, [ref]$parsed)) {
+            return $parsed
+        }
+        $d = [double]0
+        if ([double]::TryParse($s, [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$d)) {
+            return [int64][Math]::Round($d)
+        }
+        return $Default
+    } catch {
+        return $Default
+    }
+}
+
+function To-Double {
+    param([AllowNull()]$Val, [double]$Default = 0.0)
+    if ($null -eq $Val) { return $Default }
+    try {
+        if ($Val -is [double]) { return $Val }
+        if ($Val -is [single]) { return [double]$Val }
+        $s = ([string]$Val).Trim()
+        if ([string]::IsNullOrEmpty($s)) { return $Default }
+        $d = [double]0
+        if ([double]::TryParse($s, [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$d)) {
+            return $d
+        }
+        return [double]$Val
+    } catch {
+        return $Default
+    }
 }
 
 function Clean-HardwareString {
@@ -363,7 +549,7 @@ function Format-BytesDecimalAndBinary {
 }
 
 # ---------------------------------------------------------------------------
-# 4. MODERN CONSOLE TUI RENDERER (UNICODE BOXES, WRAPPED TABLES & BADGES)
+# 4. MODERN CONSOLE TUI RENDERER (100% CONSOLAS GLYPH SAFE)
 # ---------------------------------------------------------------------------
 function Get-ConsoleWidth {
     $w = 108
@@ -405,7 +591,6 @@ function Split-WrappedLines {
 
 function Show-AppBanner {
     $title1 = U "H\u1EC6 TH\u1ED0NG KI\u1EC2M TRA, NGHI\u1EC6M THU C\u1EA4U H\u00CCNH, B\u1EA2N QUY\u1EC0N & B\u1EA2O M\u1EACT M\u00C1Y T\u00CDNH TO\u00C0N DI\u1EC6N"
-    $title2 = "RINPC-AUDIT v$($Script:ToolVersion)  |  DISCIPLINE: CLAUDE.md (RinKey Standard)  |  WINDOWS PS 5.1 & 7+"
     $copy   = $Script:CopyrightText
 
     $isAdmin = Test-IsAdministrator
@@ -422,7 +607,7 @@ function Show-AppBanner {
     $infoLine = U "M\u00E1y: $compName  |  T\u00E0i kho\u1EA3n: $userName  |  Th\u1EDDi gian: $nowStr"
 
     $w = Get-ConsoleWidth
-    foreach ($ln in @($title1, $title2, $copy, $privBadge, $infoLine)) {
+    foreach ($ln in @($title1, $copy, $privBadge, $infoLine)) {
         if (($ln.Length + 4) -gt $w) {
             $w = $ln.Length + 4
         }
@@ -436,7 +621,6 @@ function Show-AppBanner {
     Write-Host ""
     Write-Host $borderTop -ForegroundColor Cyan
     Write-Host ("{0} {1} {0}" -f $vBar, $title1.PadRight($inner)) -ForegroundColor White
-    Write-Host ("{0} {1} {0}" -f $vBar, $title2.PadRight($inner)) -ForegroundColor DarkCyan
     Write-Host $borderMid -ForegroundColor Cyan
     Write-Host ("{0} {1} {0}" -f $vBar, $copy.PadRight($inner)) -ForegroundColor Yellow
     Write-Host $borderMid -ForegroundColor Cyan
@@ -448,10 +632,10 @@ function Show-AppBanner {
 function Write-SectionHeader {
     param([string]$Title, [string]$Subtitle = "")
     $w = Get-ConsoleWidth
-    $line = (U "\u2501") * $w
+    $line = (U "\u2550") * $w
     Write-Host ""
     Write-Host $line -ForegroundColor DarkCyan
-    Write-Host ("  " + (U "\u25C6 ") + $Title) -ForegroundColor Cyan
+    Write-Host ("  >> " + $Title) -ForegroundColor Cyan
     if (-not [string]::IsNullOrWhiteSpace($Subtitle)) {
         Write-Host ("     " + $Subtitle) -ForegroundColor DarkGray
     }
@@ -919,756 +1103,827 @@ function Convert-RegistryVramBytes {
 # 6. LIVE HARDWARE & PERIPHERAL COLLECTORS (WITH MOCK SUPPORT FOR -SELFTEST)
 # ---------------------------------------------------------------------------
 function Collect-SystemAndOsInfo {
-    param([AllowNull()][hashtable]$Mock = $null)
-    if ($null -ne $Mock -and $Mock.ContainsKey("System")) { return $Mock["System"] }
+    param([AllowNull()][System.Collections.IDictionary]$Mock = $null)
+    if ($null -ne $Mock -and $Mock.Contains("System")) { return $Mock["System"] }
 
-    $cs   = @(Get-SafeCim -ClassName "Win32_ComputerSystem") | Select-Object -First 1
-    $csp  = @(Get-SafeCim -ClassName "Win32_ComputerSystemProduct") | Select-Object -First 1
-    $bios = @(Get-SafeCim -ClassName "Win32_BIOS") | Select-Object -First 1
-    $enc  = @(Get-SafeCim -ClassName "Win32_SystemEnclosure") | Select-Object -First 1
-    $os   = @(Get-SafeCim -ClassName "Win32_OperatingSystem") | Select-Object -First 1
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    try {
+        $cs   = @(Get-SafeCim -ClassName "Win32_ComputerSystem") | Select-Object -First 1
+        $csp  = @(Get-SafeCim -ClassName "Win32_ComputerSystemProduct") | Select-Object -First 1
+        $bios = @(Get-SafeCim -ClassName "Win32_BIOS") | Select-Object -First 1
+        $enc  = @(Get-SafeCim -ClassName "Win32_SystemEnclosure") | Select-Object -First 1
+        $os   = @(Get-SafeCim -ClassName "Win32_OperatingSystem") | Select-Object -First 1
 
-    $compName = [System.Environment]::MachineName
-    $mfg      = Clean-HardwareString ([string](Get-PropValue $cs "Manufacturer" ""))
-    $model    = Clean-HardwareString ([string](Get-PropValue $cs "Model" ""))
-    $family   = Clean-HardwareString ([string](Get-PropValue $cs "SystemFamily" "")) ""
-    if ([string]::IsNullOrWhiteSpace($family)) {
-        $family = Clean-HardwareString ([string](Get-PropValue $csp "Version" "")) (U "Kh\u00F4ng khai b\u00E1o")
-    }
-    $sku      = Clean-HardwareString ([string](Get-PropValue $cs "SystemSKUNumber" "")) (U "Kh\u00F4ng c\u00F3 m\u00E3 SKU ri\u00EAng (Custom/OEM)")
-    $serial   = Clean-HardwareString ([string](Get-PropValue $bios "SerialNumber" ""))
-    $uuid     = Clean-HardwareString ([string](Get-PropValue $csp "UUID" ""))
+        $compName = [System.Environment]::MachineName
+        $mfg      = Clean-HardwareString ([string](Get-PropValue $cs "Manufacturer" ""))
+        $model    = Clean-HardwareString ([string](Get-PropValue $cs "Model" ""))
+        $family   = Clean-HardwareString ([string](Get-PropValue $cs "SystemFamily" "")) ""
+        if ([string]::IsNullOrWhiteSpace($family)) {
+            $family = Clean-HardwareString ([string](Get-PropValue $csp "Version" "")) (U "Kh\u00F4ng khai b\u00E1o")
+        }
+        $sku      = Clean-HardwareString ([string](Get-PropValue $cs "SystemSKUNumber" "")) (U "Kh\u00F4ng c\u00F3 m\u00E3 SKU ri\u00EAng (Custom/OEM)")
+        $serial   = Clean-HardwareString ([string](Get-PropValue $bios "SerialNumber" ""))
+        $uuid     = Clean-HardwareString ([string](Get-PropValue $csp "UUID" ""))
 
-    # Chassis & Laptop / VM detection
-    $chassisCodes = @()
-    $rawChassis = Get-PropValue $enc "ChassisTypes" $null
-    if ($null -ne $rawChassis) { $chassisCodes = @($rawChassis) }
-    $isLaptop = $false
-    $chassisLabel = "Desktop / PC"
-    foreach ($cc in $chassisCodes) {
-        if (@(8, 9, 10, 11, 14, 30, 31, 32) -contains [int]$cc) {
+        # Chassis & Laptop / VM detection
+        $chassisCodes = @()
+        $rawChassis = Get-PropValue $enc "ChassisTypes" $null
+        if ($null -ne $rawChassis) { $chassisCodes = @($rawChassis) }
+        $isLaptop = $false
+        $chassisLabel = "Desktop / PC"
+        foreach ($cc in $chassisCodes) {
+            $ccNum = To-Int64 $cc 0
+            if (@(8, 9, 10, 11, 14, 30, 31, 32) -contains $ccNum) {
+                $isLaptop = $true
+                $chassisLabel = "Laptop / Notebook"
+                break
+            }
+            if ($ccNum -eq 13) { $chassisLabel = "All-in-One PC" }
+            if (@(17, 23) -contains $ccNum) { $chassisLabel = "Server / Workstation Chassis" }
+        }
+
+        $vmSign = "$mfg $model $([string](Get-PropValue $bios 'Version' ''))"
+        $isVm = $false
+        $vmType = U "M\u00E1y t\u00EDnh v\u1EADt l\u00FD th\u1EADt (Physical Hardware)"
+        if ($vmSign -match '(?i)(VMware|VirtualBox|VBOX|KVM|QEMU|Virtual Machine|Xen|Parallels|Bochs)') {
+            $isVm = $true
+            $vmType = U "M\u00C1Y \u1EA2O (Virtual Machine: $mfg $model) \u2014 C\u1EA2NH B\u00C1O KHI NGHI\u1EC6M THU PH\u1EA6N C\u1EE8NG!"
+        }
+
+        # BIOS, UEFI, SecureBoot, TPM
+        $biosVendor = Clean-HardwareString ([string](Get-PropValue $bios "Manufacturer" ""))
+        $biosVer    = Clean-HardwareString ([string](Get-PropValue $bios "SMBIOSBIOSVersion" ""))
+        $biosDateStr = "N/A"
+        $rawBiosDate = Get-PropValue $bios "ReleaseDate" $null
+        if ($rawBiosDate -is [DateTime]) {
+            $biosDateStr = $rawBiosDate.ToString("dd/MM/yyyy")
+        }
+
+        $bootMode = "Legacy BIOS / Unknown"
+        if ($Script:IsWindowsOs) {
+            try {
+                if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State" -ErrorAction SilentlyContinue) {
+                    $bootMode = "UEFI"
+                } elseif ($env:firmware_type -eq "UEFI") {
+                    $bootMode = "UEFI"
+                }
+            } catch { }
+        }
+
+        $secBoot = U "Kh\u00F4ng h\u1ED7 tr\u1EE3 ho\u1EB7c \u0111ang T\u1EAFt"
+        if ($Script:IsWindowsOs) {
+            try {
+                $sbProps = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State" -Name "UEFISecureBootEnabled" -ErrorAction SilentlyContinue
+                if ($null -ne $sbProps) {
+                    $sbVal = To-Int64 (Get-PropValue $sbProps "UEFISecureBootEnabled" -1) -1
+                    if ($sbVal -eq 1) {
+                        $secBoot = U "\u0110ang B\u1EACT (Enabled)"
+                        $bootMode = "UEFI"
+                    } elseif ($sbVal -eq 0) {
+                        $secBoot = U "\u0110ang T\u1EAET (Disabled)"
+                        $bootMode = "UEFI"
+                    }
+                }
+            } catch { }
+        }
+
+        $tpmText = U "Kh\u00F4ng ph\u00E1t hi\u1EC7n TPM ho\u1EB7c c\u1EA7n quy\u1EC1n Admin"
+        $tpmCim  = @(Get-SafeCim -ClassName "Win32_Tpm" -Namespace "root\cimv2\Security\MicrosoftTpm") | Select-Object -First 1
+        if ($null -ne $tpmCim) {
+            $specVer = Clean-HardwareString ([string](Get-PropValue $tpmCim "SpecVersion" ""))
+            $isAct   = [bool](Get-PropValue $tpmCim "IsActivated_InitialValue" $false)
+            $tpmState = U "Ch\u01B0a k\u00EDch ho\u1EA1t"
+            if ($isAct) { $tpmState = U "\u0110ang ho\u1EA1t \u0111\u1ED9ng" }
+            $tpmText = "TPM $specVer ($tpmState)"
+        }
+
+        # OS Details
+        $osCaption = Clean-HardwareString ([string](Get-PropValue $os "Caption" ([System.Environment]::OSVersion.VersionString)))
+        $osArch    = Clean-HardwareString ([string](Get-PropValue $os "OSArchitecture" "64-bit"))
+        $osBuild   = Clean-HardwareString ([string](Get-PropValue $os "BuildNumber" ""))
+        $dispVer   = ""
+        if ($Script:IsWindowsOs) {
+            try {
+                $cv = Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue
+                if ($null -ne $cv) {
+                    $dispVer = [string](Get-PropValue $cv "DisplayVersion" "")
+                }
+            } catch { }
+        }
+        $osFull = "$osCaption ($osArch)"
+        if (-not [string]::IsNullOrWhiteSpace($dispVer)) { $osFull += " - Version $dispVer" }
+        if (-not [string]::IsNullOrWhiteSpace($osBuild)) { $osFull += " (Build $osBuild)" }
+
+        $installStr = "N/A"
+        $rawInstall = Get-PropValue $os "InstallDate" $null
+        if ($rawInstall -is [DateTime]) { $installStr = $rawInstall.ToString("dd/MM/yyyy HH:mm") }
+
+        $uptimeStr = "N/A"
+        $rawBoot = Get-PropValue $os "LastBootUpTime" $null
+        if ($rawBoot -is [DateTime]) {
+            $span = (Get-Date) - $rawBoot
+            $uptimeStr = U ("{0} ng\u00E0y {1} gi\u1EDD {2} ph\u00FAt" -f [int]$span.TotalDays, $span.Hours, $span.Minutes)
+        }
+
+        # Battery Health (if Laptop)
+        $batterySummary = U "Kh\u00F4ng c\u00F3 Pin (M\u00E1y b\u00E0n / Desktop)"
+        $batList = @(Get-SafeCim -ClassName "Win32_Battery")
+        if ($batList.Count -gt 0) {
             $isLaptop = $true
-            $chassisLabel = "Laptop / Notebook"
-            break
-        }
-        if ([int]$cc -eq 13) { $chassisLabel = "All-in-One PC" }
-        if (@(17, 23) -contains [int]$cc) { $chassisLabel = "Server / Workstation Chassis" }
-    }
-
-    $vmSign = "$mfg $model $([string](Get-PropValue $bios 'Version' ''))"
-    $isVm = $false
-    $vmType = U "M\u00E1y t\u00EDnh v\u1EADt l\u00FD th\u1EADt (Physical Hardware)"
-    if ($vmSign -match '(?i)(VMware|VirtualBox|VBOX|KVM|QEMU|Virtual Machine|Xen|Parallels|Bochs)') {
-        $isVm = $true
-        $vmType = U "M\u00C1Y \u1EA2O (Virtual Machine: $mfg $model) \u2014 C\u1EA2NH B\u00C1O KHI NGHI\u1EC6M THU PH\u1EA6N C\u1EE8NG!"
-    }
-
-    # BIOS, UEFI, SecureBoot, TPM
-    $biosVendor = Clean-HardwareString ([string](Get-PropValue $bios "Manufacturer" ""))
-    $biosVer    = Clean-HardwareString ([string](Get-PropValue $bios "SMBIOSBIOSVersion" ""))
-    $biosDateStr = "N/A"
-    $rawBiosDate = Get-PropValue $bios "ReleaseDate" $null
-    if ($rawBiosDate -is [DateTime]) {
-        $biosDateStr = $rawBiosDate.ToString("dd/MM/yyyy")
-    }
-
-    $bootMode = "Legacy BIOS / Unknown"
-    if ($Script:IsWindowsOs) {
-        try {
-            if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State") {
-                $bootMode = "UEFI"
-            } elseif ($env:firmware_type -eq "UEFI") {
-                $bootMode = "UEFI"
-            }
-        } catch { }
-    }
-
-    $secBoot = U "Kh\u00F4ng h\u1ED7 tr\u1EE3 ho\u1EB7c \u0111ang T\u1EAFt"
-    if ($Script:IsWindowsOs) {
-        try {
-            $sbVal = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State" -Name "UEFISecureBootEnabled" -ErrorAction Stop).UEFISecureBootEnabled
-            if ($sbVal -eq 1) {
-                $secBoot = U "\u0110ang B\u1EACT (Enabled)"
-                $bootMode = "UEFI"
+            $b0 = $batList[0]
+            $pct = To-Int64 (Get-PropValue $b0 "EstimatedChargeRemaining" 0) 0
+            $designCap = [int64]0
+            $fullCap   = [int64]0
+            $bStatic = @(Get-SafeCim -ClassName "BatteryStaticData" -Namespace "root\wmi") | Select-Object -First 1
+            $bFull   = @(Get-SafeCim -ClassName "BatteryFullChargedCapacity" -Namespace "root\wmi") | Select-Object -First 1
+            if ($null -ne $bStatic) { $designCap = To-Int64 (Get-PropValue $bStatic "DesignedCapacity" 0) 0 }
+            if ($null -ne $bFull)   { $fullCap   = To-Int64 (Get-PropValue $bFull "FullChargedCapacity" 0) 0 }
+            if ($designCap -gt 0 -and $fullCap -gt 0) {
+                $wear = 0.0
+                if ($fullCap -lt $designCap) {
+                    $wear = [Math]::Round((1.0 - ([double]$fullCap / [double]$designCap)) * 100.0, 1)
+                }
+                $batterySummary = U ("Pin hi\u1EC7n t\u1EA1i: {0}% | Thi\u1EBFt k\u1EBF: {1:N0} mWh | S\u1EA1c \u0111\u1EA7y th\u1EF1c t\u1EBF: {2:N0} mWh | \u0110\u1ED9 chai pin: {3}%" -f $pct, $designCap, $fullCap, $wear)
             } else {
-                $secBoot = U "\u0110ang T\u1EAET (Disabled)"
-                $bootMode = "UEFI"
+                $batterySummary = U ("C\u00F3 Pin Laptop (M\u1EE9c pin hi\u1EC7n t\u1EA1i: {0}%)" -f $pct)
             }
-        } catch { }
-    }
-
-    $tpmText = U "C\u1EA7n quy\u1EC1n Admin \u0111\u1EC3 ki\u1EC3m tra chi ti\u1EBFt TPM"
-    $tpmCim  = @(Get-SafeCim -ClassName "Win32_Tpm" -Namespace "root\cimv2\Security\MicrosoftTpm") | Select-Object -First 1
-    if ($null -ne $tpmCim) {
-        $specVer = Clean-HardwareString ([string](Get-PropValue $tpmCim "SpecVersion" ""))
-        $isAct   = [bool](Get-PropValue $tpmCim "IsActivated_InitialValue" $false)
-        $tpmState = U "Ch\u01B0a k\u00EDch ho\u1EA1t"
-        if ($isAct) { $tpmState = U "\u0110ang ho\u1EA1t \u0111\u1ED9ng" }
-        $tpmText = "TPM $specVer ($tpmState)"
-    }
-
-    # OS Details
-    $osCaption = Clean-HardwareString ([string](Get-PropValue $os "Caption" ([System.Environment]::OSVersion.VersionString)))
-    $osArch    = Clean-HardwareString ([string](Get-PropValue $os "OSArchitecture" "64-bit"))
-    $osBuild   = Clean-HardwareString ([string](Get-PropValue $os "BuildNumber" ""))
-    $dispVer   = ""
-    if ($Script:IsWindowsOs) {
-        try {
-            $cv = Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction Stop
-            if ($cv.PSObject.Properties["DisplayVersion"]) { $dispVer = $cv.DisplayVersion }
-        } catch { }
-    }
-    $osFull = "$osCaption ($osArch)"
-    if (-not [string]::IsNullOrWhiteSpace($dispVer)) { $osFull += " - Version $dispVer" }
-    if (-not [string]::IsNullOrWhiteSpace($osBuild)) { $osFull += " (Build $osBuild)" }
-
-    $installStr = "N/A"
-    $rawInstall = Get-PropValue $os "InstallDate" $null
-    if ($rawInstall -is [DateTime]) { $installStr = $rawInstall.ToString("dd/MM/yyyy HH:mm") }
-
-    $uptimeStr = "N/A"
-    $rawBoot = Get-PropValue $os "LastBootUpTime" $null
-    if ($rawBoot -is [DateTime]) {
-        $span = (Get-Date) - $rawBoot
-        $uptimeStr = U ("{0} ng\u00E0y {1} gi\u1EDD {2} ph\u00FAt" -f [int]$span.TotalDays, $span.Hours, $span.Minutes)
-    }
-
-    # Battery Health (if Laptop)
-    $batterySummary = U "Kh\u00F4ng c\u00F3 Pin (M\u00E1y b\u00E0n / Desktop)"
-    $batList = @(Get-SafeCim -ClassName "Win32_Battery")
-    if ($batList.Count -gt 0) {
-        $isLaptop = $true
-        $b0 = $batList[0]
-        $pct = Get-PropValue $b0 "EstimatedChargeRemaining" 0
-        $designCap = 0
-        $fullCap   = 0
-        $bStatic = @(Get-SafeCim -ClassName "BatteryStaticData" -Namespace "root\wmi") | Select-Object -First 1
-        $bFull   = @(Get-SafeCim -ClassName "BatteryFullChargedCapacity" -Namespace "root\wmi") | Select-Object -First 1
-        if ($null -ne $bStatic) { $designCap = [int64](Get-PropValue $bStatic "DesignedCapacity" 0) }
-        if ($null -ne $bFull)   { $fullCap   = [int64](Get-PropValue $bFull "FullChargedCapacity" 0) }
-        if ($designCap -gt 0 -and $fullCap -gt 0) {
-            $wear = 0.0
-            if ($fullCap -lt $designCap) {
-                $wear = [Math]::Round((1.0 - ([double]$fullCap / [double]$designCap)) * 100.0, 1)
-            }
-            $batterySummary = U ("Pin hi\u1EC7n t\u1EA1i: {0}% | Thi\u1EBFt k\u1EBF: {1:N0} mWh | S\u1EA1c \u0111\u1EA7y th\u1EF1c t\u1EBF: {2:N0} mWh | \u0110\u1ED9 chai pin: {3}%" -f $pct, $designCap, $fullCap, $wear)
-        } else {
-            $batterySummary = U ("C\u00F3 Pin Laptop (M\u1EE9c pin hi\u1EC7n t\u1EA1i: {0}%)" -f $pct)
         }
-    }
 
-    return [ordered]@{
-        ComputerName   = $compName
-        Manufacturer   = $mfg
-        Model          = $model
-        SystemFamily   = $family
-        SystemSKU      = $sku
-        SerialNumber   = $serial
-        UUID           = $uuid
-        ChassisType    = $chassisLabel
-        IsLaptop       = $isLaptop
-        IsVirtual      = $isVm
-        MachineNature  = $vmType
-        BiosInfo       = "$biosVendor - Ver: $biosVer ($biosDateStr)"
-        BootAndSecurity = "Boot: $bootMode | Secure Boot: $secBoot | $tpmText"
-        OsFullName     = $osFull
-        OsInstallDate  = $installStr
-        Uptime         = $uptimeStr
-        BatteryInfo    = $batterySummary
+        return [ordered]@{
+            ComputerName    = $compName
+            Manufacturer    = $mfg
+            Model           = $model
+            SystemFamily    = $family
+            SystemSKU       = $sku
+            SerialNumber    = $serial
+            UUID            = $uuid
+            ChassisType     = $chassisLabel
+            IsLaptop        = $isLaptop
+            IsVirtual       = $isVm
+            MachineNature   = $vmType
+            BiosInfo        = "$biosVendor - Ver: $biosVer ($biosDateStr)"
+            BootAndSecurity = "Boot: $bootMode | Secure Boot: $secBoot | $tpmText"
+            OsFullName      = $osFull
+            OsInstallDate   = $installStr
+            Uptime          = $uptimeStr
+            BatteryInfo     = $batterySummary
+        }
+    } finally {
+        $ErrorActionPreference = $oldEap
     }
 }
 
 function Collect-CpuInfo {
-    param([AllowNull()][hashtable]$Mock = $null)
-    if ($null -ne $Mock -and $Mock.ContainsKey("Cpu")) { return $Mock["Cpu"] }
+    param([AllowNull()][System.Collections.IDictionary]$Mock = $null)
+    if ($null -ne $Mock -and $Mock.Contains("Cpu")) { return $Mock["Cpu"] }
 
-    $procs = @(Get-SafeCim -ClassName "Win32_Processor")
-    if ($procs.Count -eq 0) {
-        return [ordered]@{
-            Name             = "Unknown CPU"
-            Vendor           = "N/A"
-            CoresThreads     = "N/A"
-            SocketRaw        = "N/A"
-            BaseClockText    = "N/A"
-            CurrentClockText = "N/A"
-            MaxClockText     = "N/A"
-            CacheText        = "N/A"
-            Virtualization   = "N/A"
-        }
-    }
-
-    $p = $procs[0]
-    $name   = Clean-HardwareString ([string](Get-PropValue $p "Name" ""))
-    $vendor = Clean-HardwareString ([string](Get-PropValue $p "Manufacturer" ""))
-    if ($vendor -eq "GenuineIntel") { $vendor = "Intel Corporation (GenuineIntel)" }
-    if ($vendor -eq "AuthenticAMD") { $vendor = "Advanced Micro Devices - AMD (AuthenticAMD)" }
-
-    $cores   = [int](Get-PropValue $p "NumberOfCores" 0)
-    $threads = [int](Get-PropValue $p "NumberOfLogicalProcessors" 0)
-    $sock    = Clean-HardwareString ([string](Get-PropValue $p "SocketDesignation" ""))
-    $maxMHz  = [int](Get-PropValue $p "MaxClockSpeed" 0)
-    $curMHz  = [int](Get-PropValue $p "CurrentClockSpeed" 0)
-    $l2KB    = [int](Get-PropValue $p "L2CacheSize" 0)
-    $l3KB    = [int](Get-PropValue $p "L3CacheSize" 0)
-    $virt    = [bool](Get-PropValue $p "VirtualizationFirmwareEnabled" $false)
-
-    # Base clock from brand string "@ X.XXGHz" if available, otherwise SMBIOS MaxClockSpeed
-    $baseMHz = $maxMHz
-    if ($name -match '@\s*(\d+(?:\.\d+)?)\s*GHz') {
-        $baseMHz = [int]([Math]::Round([double]$Matches[1] * 1000.0))
-    }
-
-    # Real-time clock via Processor Performance counter if on Windows
-    $liveMHz = $curMHz
-    if ($Script:IsWindowsOs -and $baseMHz -gt 0) {
-        try {
-            $perf = Get-SafeCim -ClassName "Win32_PerfFormattedData_Counters_ProcessorInformation" |
-                Where-Object { $_.Name -eq "_Total" } | Select-Object -First 1
-            if ($null -ne $perf) {
-                $pctPerf = [double](Get-PropValue $perf "PercentProcessorPerformance" 0)
-                if ($pctPerf -gt 10) {
-                    $liveMHz = [int]([Math]::Round($baseMHz * ($pctPerf / 100.0)))
-                }
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    try {
+        $procs = @(Get-SafeCim -ClassName "Win32_Processor")
+        if ($procs.Count -eq 0) {
+            return [ordered]@{
+                Name             = "Unknown CPU"
+                Vendor           = "N/A"
+                CoresThreads     = "N/A"
+                SocketRaw        = "N/A"
+                BaseClockText    = "N/A"
+                CurrentClockText = "N/A"
+                MaxClockText     = "N/A"
+                CacheText        = "N/A"
+                Virtualization   = "N/A"
             }
-        } catch { }
-    }
+        }
 
-    $turboGHz = Resolve-CpuMaxTurboGHz -CpuName $name -MaxClockMHz $maxMHz
-    $baseText = U ("{0:N2} GHz ({1} MHz)" -f ($baseMHz / 1000.0), $baseMHz)
-    $currText = U ("{0:N2} GHz ({1} MHz)" -f ($liveMHz / 1000.0), $liveMHz)
+        $p = $procs[0]
+        $name   = Clean-HardwareString ([string](Get-PropValue $p "Name" ""))
+        $vendor = Clean-HardwareString ([string](Get-PropValue $p "Manufacturer" ""))
+        if ($vendor -eq "GenuineIntel") { $vendor = "Intel Corporation (GenuineIntel)" }
+        if ($vendor -eq "AuthenticAMD") { $vendor = "Advanced Micro Devices - AMD (AuthenticAMD)" }
 
-    $smbiosMaxGHz = [Math]::Round($maxMHz / 1000.0, 2)
-    if ($turboGHz -gt ($smbiosMaxGHz + 0.15)) {
-        $maxText = U ("Turbo Boost t\u1ED1i \u0111a l\u00EAn t\u1EDBi ~{0:N2} GHz ({1:N0} MHz) | Xung chu\u1EA9n SMBIOS \u0111\u1ECDc: {2:N2} GHz ({3} MHz)" -f $turboGHz, ($turboGHz * 1000), $smbiosMaxGHz, $maxMHz)
-    } else {
-        $maxText = U ("{0:N2} GHz ({1} MHz)" -f $smbiosMaxGHz, $maxMHz)
-    }
+        $cores   = To-Int64 (Get-PropValue $p "NumberOfCores" 0) 0
+        $threads = To-Int64 (Get-PropValue $p "NumberOfLogicalProcessors" 0) 0
+        $sock    = Clean-HardwareString ([string](Get-PropValue $p "SocketDesignation" ""))
+        $maxMHz  = [int][Math]::Min([int64]100000, [Math]::Max([int64]0, (To-Int64 (Get-PropValue $p "MaxClockSpeed" 0) 0)))
+        $curMHz  = [int][Math]::Min([int64]100000, [Math]::Max([int64]0, (To-Int64 (Get-PropValue $p "CurrentClockSpeed" 0) 0)))
+        $l2KB    = To-Int64 (Get-PropValue $p "L2CacheSize" 0) 0
+        $l3KB    = To-Int64 (Get-PropValue $p "L3CacheSize" 0) 0
+        $virt    = [bool](Get-PropValue $p "VirtualizationFirmwareEnabled" $false)
 
-    $l2MB = [Math]::Round($l2KB / 1024.0, 2)
-    $l3MB = [Math]::Round($l3KB / 1024.0, 2)
-    $virtText = U "\u0110ang T\u1EAFt ho\u1EB7c ch\u01B0a b\u1EADt trong BIOS"
-    if ($virt) { $virtText = U "\u0110ang B\u1EACT (Enabled)" }
+        # Base clock from brand string "@ X.XXGHz" if available, otherwise SMBIOS MaxClockSpeed
+        $baseMHz = $maxMHz
+        if ($name -match '@\s*(\d+(?:\.\d+)?)\s*GHz') {
+            $baseMHz = [int]([Math]::Round((To-Double $Matches[1] 0.0) * 1000.0))
+        }
 
-    $cpuCountNote = ""
-    if ($procs.Count -gt 1) { $cpuCountNote = " ($($procs.Count) CPU Sockets)" }
+        # Real-time clock via Processor Performance counter if on Windows
+        $liveMHz = $curMHz
+        if ($Script:IsWindowsOs -and $baseMHz -gt 0) {
+            try {
+                $perfList = @(Get-SafeCim -ClassName "Win32_PerfFormattedData_Counters_ProcessorInformation")
+                foreach ($pf in $perfList) {
+                    if ([string](Get-PropValue $pf "Name" "") -eq "_Total") {
+                        $pctPerf = To-Double (Get-PropValue $pf "PercentProcessorPerformance" 0) 0.0
+                        if ($pctPerf -gt 10.0 -and $pctPerf -lt 400.0) {
+                            $liveMHz = [int]([Math]::Round($baseMHz * ($pctPerf / 100.0)))
+                        }
+                        break
+                    }
+                }
+            } catch { }
+        }
 
-    return [ordered]@{
-        Name             = "$name$cpuCountNote"
-        Vendor           = $vendor
-        CoresThreads     = U ("$cores Nh\u00E2n v\u1EADt l\u00FD (Cores) / $threads Lu\u1ED3ng x\u1EED l\u00FD (Threads)")
-        SocketRaw        = $sock
-        BaseClockText    = $baseText
-        CurrentClockText = $currText
-        MaxClockText     = $maxText
-        CacheText        = "L2 Cache: $l2MB MB  |  L3 Cache: $l3MB MB"
-        Virtualization   = $virtText
+        $turboGHz = Resolve-CpuMaxTurboGHz -CpuName $name -MaxClockMHz $maxMHz
+        $baseText = U ("{0:N2} GHz ({1} MHz)" -f ($baseMHz / 1000.0), $baseMHz)
+        $currText = U ("{0:N2} GHz ({1} MHz)" -f ($liveMHz / 1000.0), $liveMHz)
+
+        $smbiosMaxGHz = [Math]::Round($maxMHz / 1000.0, 2)
+        if ($turboGHz -gt ($smbiosMaxGHz + 0.15)) {
+            $maxText = U ("Turbo Boost t\u1ED1i \u0111a l\u00EAn t\u1EDBi ~{0:N2} GHz ({1:N0} MHz) | Xung chu\u1EA9n SMBIOS \u0111\u1ECDc: {2:N2} GHz ({3} MHz)" -f $turboGHz, ($turboGHz * 1000), $smbiosMaxGHz, $maxMHz)
+        } else {
+            $maxText = U ("{0:N2} GHz ({1} MHz)" -f $smbiosMaxGHz, $maxMHz)
+        }
+
+        $l2MB = [Math]::Round([double]$l2KB / 1024.0, 2)
+        $l3MB = [Math]::Round([double]$l3KB / 1024.0, 2)
+        $virtText = U "\u0110ang T\u1EAFt ho\u1EB7c ch\u01B0a b\u1EADt trong BIOS"
+        if ($virt) { $virtText = U "\u0110ang B\u1EACT (Enabled)" }
+
+        $cpuCountNote = ""
+        if ($procs.Count -gt 1) { $cpuCountNote = " ($($procs.Count) CPU Sockets)" }
+
+        return [ordered]@{
+            Name             = "$name$cpuCountNote"
+            Vendor           = $vendor
+            CoresThreads     = U ("$cores Nh\u00E2n v\u1EADt l\u00FD (Cores) / $threads Lu\u1ED3ng x\u1EED l\u00FD (Threads)")
+            SocketRaw        = $sock
+            BaseClockText    = $baseText
+            CurrentClockText = $currText
+            MaxClockText     = $maxText
+            CacheText        = "L2 Cache: $l2MB MB  |  L3 Cache: $l3MB MB"
+            Virtualization   = $virtText
+        }
+    } finally {
+        $ErrorActionPreference = $oldEap
     }
 }
 
 function Collect-RamAndBoardInfo {
     param(
-        [AllowNull()][hashtable]$SystemInfo,
-        [AllowNull()][hashtable]$CpuInfo,
-        [AllowNull()][hashtable]$Mock = $null
+        [AllowNull()][System.Collections.IDictionary]$SystemInfo = $null,
+        [AllowNull()][System.Collections.IDictionary]$CpuInfo = $null,
+        [AllowNull()][System.Collections.IDictionary]$Mock = $null
     )
-    if ($null -ne $Mock -and $Mock.ContainsKey("Ram") -and $Mock.ContainsKey("Board")) {
+    if ($null -ne $Mock -and $Mock.Contains("Ram") -and $Mock.Contains("Board")) {
         return @{ Ram = $Mock["Ram"]; Board = $Mock["Board"] }
     }
 
-    $bb   = @(Get-SafeCim -ClassName "Win32_BaseBoard") | Select-Object -First 1
-    $arrs = @(Get-SafeCim -ClassName "Win32_PhysicalMemoryArray")
-    $mems = @(Get-SafeCim -ClassName "Win32_PhysicalMemory")
-    $os   = @(Get-SafeCim -ClassName "Win32_OperatingSystem") | Select-Object -First 1
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    try {
+        $bb   = @(Get-SafeCim -ClassName "Win32_BaseBoard") | Select-Object -First 1
+        $arrs = @(Get-SafeCim -ClassName "Win32_PhysicalMemoryArray")
+        $mems = @(Get-SafeCim -ClassName "Win32_PhysicalMemory")
+        $os   = @(Get-SafeCim -ClassName "Win32_OperatingSystem") | Select-Object -First 1
 
-    $totalSlots = 0
-    $maxCapKB   = [int64]0
-    foreach ($a in $arrs) {
-        $use = [int](Get-PropValue $a "Use" 3)
-        if ($use -eq 3 -or $arrs.Count -eq 1) {
-            $totalSlots += [int](Get-PropValue $a "MemoryDevices" 0)
-            $mcEx = [int64](Get-PropValue $a "MaxCapacityEx" 0)
-            $mc   = [int64](Get-PropValue $a "MaxCapacity" 0)
-            if ($mcEx -gt 0) { $maxCapKB += $mcEx }
-            elseif ($mc -gt 0) { $maxCapKB += $mc }
+        $totalSlots = 0
+        $maxCapKB   = [int64]0
+        foreach ($a in $arrs) {
+            $use = To-Int64 (Get-PropValue $a "Use" 3) 3
+            if ($use -eq 3 -or $arrs.Count -eq 1) {
+                $totalSlots += [int][Math]::Min([int64]64, [Math]::Max([int64]0, (To-Int64 (Get-PropValue $a "MemoryDevices" 0) 0)))
+                $mcEx = To-Int64 (Get-PropValue $a "MaxCapacityEx" 0) 0
+                $mc   = To-Int64 (Get-PropValue $a "MaxCapacity" 0) 0
+                if ($mcEx -gt 0) { $maxCapKB += $mcEx }
+                elseif ($mc -gt 0) { $maxCapKB += $mc }
+            }
         }
-    }
-    if ($totalSlots -lt $mems.Count) { $totalSlots = $mems.Count }
-    $biosMaxGB = 0.0
-    if ($maxCapKB -gt 0) {
-        $biosMaxGB = [Math]::Round(([double]$maxCapKB / 1048576.0), 0)
-    }
-
-    $sticks = New-Object System.Collections.Generic.List[object]
-    $installedBytes = [int64]0
-    $primaryRamType = "DDR4"
-    $hasMismatchSpeed = $false
-    $idx = 0
-
-    foreach ($m in $mems) {
-        $idx++
-        $cap = [int64](Get-PropValue $m "Capacity" 0)
-        $installedBytes += $cap
-
-        $rawVendor = [string](Get-PropValue $m "Manufacturer" "")
-        $partNo    = Clean-HardwareString ([string](Get-PropValue $m "PartNumber" "")) "N/A"
-        $serialNo  = Clean-HardwareString ([string](Get-PropValue $m "SerialNumber" "")) "N/A"
-        $vendor    = Resolve-RamVendor -RawVendor $rawVendor -PartNumber $partNo
-
-        $devLoc    = Clean-HardwareString ([string](Get-PropValue $m "DeviceLocator" "Slot $idx"))
-        $bankLbl   = Clean-HardwareString ([string](Get-PropValue $m "BankLabel" "")) ""
-        $slotName  = $devLoc
-        if (-not [string]::IsNullOrWhiteSpace($bankLbl) -and $bankLbl -ne $devLoc) {
-            $slotName = "$devLoc ($bankLbl)"
+        if ($totalSlots -lt $mems.Count) { $totalSlots = $mems.Count }
+        $biosMaxGB = 0.0
+        if ($maxCapKB -gt 0) {
+            $biosMaxGB = [Math]::Round(([double]$maxCapKB / 1048576.0), 0)
         }
 
-        $spd       = [int](Get-PropValue $m "Speed" 0)
-        $cfgSpd    = [int](Get-PropValue $m "ConfiguredClockSpeed" 0)
-        if ($cfgSpd -le 0) { $cfgSpd = $spd }
-        if ($spd -le 0)    { $spd = $cfgSpd }
+        $sticks = New-Object System.Collections.Generic.List[object]
+        $installedBytes = [int64]0
+        $primaryRamType = "DDR4"
+        $hasMismatchSpeed = $false
+        $idx = 0
 
-        $smType    = [int](Get-PropValue $m "SMBIOSMemoryType" 0)
-        $memType   = [int](Get-PropValue $m "MemoryType" 0)
-        $ddrType   = Resolve-SmbiosRamType -SmbiosType $smType -MemoryType $memType -Speed $spd
-        if ($idx -eq 1) { $primaryRamType = $ddrType }
+        foreach ($m in $mems) {
+            $idx++
+            $cap = To-Int64 (Get-PropValue $m "Capacity" 0) 0
+            $installedBytes += $cap
 
-        $ff        = Resolve-RamFormFactor -FormFactor ([int](Get-PropValue $m "FormFactor" 0))
-        $voltMv    = [int](Get-PropValue $m "ConfiguredVoltage" 0)
-        $voltStr   = "Auto"
-        if ($voltMv -gt 500 -and $voltMv -lt 5000) {
-            $voltStr = ("{0:N2} V" -f ($voltMv / 1000.0))
+            $rawVendor = [string](Get-PropValue $m "Manufacturer" "")
+            $partNo    = Clean-HardwareString ([string](Get-PropValue $m "PartNumber" "")) "N/A"
+            $serialNo  = Clean-HardwareString ([string](Get-PropValue $m "SerialNumber" "")) "N/A"
+            $vendor    = Resolve-RamVendor -RawVendor $rawVendor -PartNumber $partNo
+
+            $devLoc    = Clean-HardwareString ([string](Get-PropValue $m "DeviceLocator" "Slot $idx"))
+            $bankLbl   = Clean-HardwareString ([string](Get-PropValue $m "BankLabel" "")) ""
+            $slotName  = $devLoc
+            if (-not [string]::IsNullOrWhiteSpace($bankLbl) -and $bankLbl -ne $devLoc) {
+                $slotName = "$devLoc ($bankLbl)"
+            }
+
+            $spdRaw    = To-Int64 (Get-PropValue $m "Speed" 0) 0
+            $cfgRaw    = To-Int64 (Get-PropValue $m "ConfiguredClockSpeed" 0) 0
+            if ($spdRaw -lt 0 -or $spdRaw -gt 50000) { $spdRaw = 0 }
+            if ($cfgRaw -lt 0 -or $cfgRaw -gt 50000) { $cfgRaw = 0 }
+            $spd       = [int]$spdRaw
+            $cfgSpd    = [int]$cfgRaw
+            if ($cfgSpd -le 0) { $cfgSpd = $spd }
+            if ($spd -le 0)    { $spd = $cfgSpd }
+
+            $smType    = [int][Math]::Min([int64]255, [Math]::Max([int64]0, (To-Int64 (Get-PropValue $m "SMBIOSMemoryType" 0) 0)))
+            $memType   = [int][Math]::Min([int64]255, [Math]::Max([int64]0, (To-Int64 (Get-PropValue $m "MemoryType" 0) 0)))
+            $ddrType   = Resolve-SmbiosRamType -SmbiosType $smType -MemoryType $memType -Speed $spd
+            if ($idx -eq 1) { $primaryRamType = $ddrType }
+
+            $ffCode    = [int][Math]::Min([int64]255, [Math]::Max([int64]0, (To-Int64 (Get-PropValue $m "FormFactor" 0) 0)))
+            $ff        = Resolve-RamFormFactor -FormFactor $ffCode
+            $voltMv    = To-Int64 (Get-PropValue $m "ConfiguredVoltage" 0) 0
+            $voltStr   = "Auto"
+            if ($voltMv -gt 500 -and $voltMv -lt 5000) {
+                $voltStr = ("{0:N2} V" -f ([double]$voltMv / 1000.0))
+            }
+
+            $dramBaseMHz = [Math]::Round($spd / 2.0, 0)
+            $dramCfgMHz  = [Math]::Round($cfgSpd / 2.0, 0)
+            $spdText     = "$spd MT/s (DRAM Clock: $dramBaseMHz MHz)"
+            $cfgText     = "$cfgSpd MT/s (DRAM Clock: $dramCfgMHz MHz)"
+            $speedNote   = U "\u0110\u1EA1t chu\u1EA9n t\u1ED1c \u0111\u1ED9"
+            if ($spd -gt 0 -and $cfgSpd -gt 0 -and $cfgSpd -lt $spd) {
+                $hasMismatchSpeed = $true
+                $speedNote = U ("\u0110ang ch\u1EA1y $cfgSpd MT/s th\u1EA5p h\u01A1n th\u00F4ng s\u1ED1 thanh RAM ($spd MT/s) - C\u00F3 th\u1EC3 do ch\u01B0a b\u1EADt XMP/EXPO ho\u1EB7c gi\u1EDBi h\u1EA1n bus CPU/Main")
+            }
+
+            $sticks.Add([ordered]@{
+                Index               = $idx
+                Slot                = $slotName
+                Vendor              = $vendor
+                PartNumber          = $partNo
+                SerialNumber        = $serialNo
+                CapacityBytes       = $cap
+                CapacityText        = (Format-BytesBinary $cap)
+                RamType             = $ddrType
+                FormFactor          = $ff
+                Voltage             = $voltStr
+                RatedSpeedMTs       = $spd
+                RatedSpeedText      = $spdText
+                ConfiguredSpeedMTs  = $cfgSpd
+                ConfiguredSpeedText = $cfgText
+                SpeedStatus         = $speedNote
+            })
         }
 
-        $dramBaseMHz = [Math]::Round($spd / 2.0, 0)
-        $dramCfgMHz  = [Math]::Round($cfgSpd / 2.0, 0)
-        $spdText     = "$spd MT/s (DRAM Clock: $dramBaseMHz MHz)"
-        $cfgText     = "$cfgSpd MT/s (DRAM Clock: $dramCfgMHz MHz)"
-        $speedNote   = U "\u0110\u1EA1t chu\u1EA9n t\u1ED1c \u0111\u1ED9"
-        if ($spd -gt 0 -and $cfgSpd -gt 0 -and $cfgSpd -lt $spd) {
-            $hasMismatchSpeed = $true
-            $speedNote = U ("\u0110ang ch\u1EA1y $cfgSpd MT/s th\u1EA5p h\u01A1n th\u00F4ng s\u1ED1 thanh RAM ($spd MT/s) - C\u00F3 th\u1EC3 do ch\u01B0a b\u1EADt XMP/EXPO ho\u1EB7c gi\u1EDBi h\u1EA1n bus CPU/Main")
+        $visibleKB   = To-Int64 (Get-PropValue $os "TotalVisibleMemorySize" 0) 0
+        $freeKB      = To-Int64 (Get-PropValue $os "FreePhysicalMemory" 0) 0
+        $usableBytes = $visibleKB * 1024
+        $freeBytes   = $freeKB * 1024
+        if ($usableBytes -le 0) { $usableBytes = $installedBytes }
+        $reservedBytes = [Math]::Max([int64]0, ($installedBytes - $usableBytes))
+        $usedBytes     = [Math]::Max([int64]0, ($usableBytes - $freeBytes))
+        $usedPct       = 0.0
+        if ($usableBytes -gt 0) {
+            $usedPct = [Math]::Round(([double]$usedBytes / [double]$usableBytes) * 100.0, 1)
         }
 
-        $sticks.Add([ordered]@{
-            Index               = $idx
-            Slot                = $slotName
-            Vendor              = $vendor
-            PartNumber          = $partNo
-            SerialNumber        = $serialNo
-            CapacityBytes       = $cap
-            CapacityText        = (Format-BytesBinary $cap)
-            RamType             = $ddrType
-            FormFactor          = $ff
-            Voltage             = $voltStr
-            RatedSpeedMTs       = $spd
-            RatedSpeedText      = $spdText
-            ConfiguredSpeedMTs  = $cfgSpd
-            ConfiguredSpeedText = $cfgText
-            SpeedStatus         = $speedNote
-        })
-    }
+        $channelMode = "Single Channel"
+        if ($sticks.Count -ge 4) { $channelMode = U "Dual / Quad Channel ($($sticks.Count) thanh)" }
+        elseif ($sticks.Count -eq 2) { $channelMode = U "Dual Channel (2 thanh)" }
+        elseif ($sticks.Count -eq 3) { $channelMode = U "Flex / Dual Channel (3 thanh)" }
+        elseif ($sticks.Count -eq 1) { $channelMode = U "Single Channel (1 thanh - C\u00F3 th\u1EC3 g\u1EAFn th\u00EAm 1 thanh c\u00F9ng bus \u0111\u1EC3 ch\u1EA1y Dual Channel)" }
 
-    $visibleKB   = [int64](Get-PropValue $os "TotalVisibleMemorySize" 0)
-    $freeKB      = [int64](Get-PropValue $os "FreePhysicalMemory" 0)
-    $usableBytes = $visibleKB * 1024
-    $freeBytes   = $freeKB * 1024
-    if ($usableBytes -le 0) { $usableBytes = $installedBytes }
-    $reservedBytes = [Math]::Max([int64]0, ($installedBytes - $usableBytes))
-    $usedBytes     = [Math]::Max([int64]0, ($usableBytes - $freeBytes))
-    $usedPct       = 0.0
-    if ($usableBytes -gt 0) {
-        $usedPct = [Math]::Round(([double]$usedBytes / [double]$usableBytes) * 100.0, 1)
-    }
+        $usedSlots = $sticks.Count
+        $freeSlots = [Math]::Max(0, ($totalSlots - $usedSlots))
 
-    $channelMode = "Single Channel"
-    if ($sticks.Count -ge 4) { $channelMode = "Dual / Quad Channel ($($sticks.Count) thanh)" }
-    elseif ($sticks.Count -eq 2) { $channelMode = "Dual Channel (2 thanh)" }
-    elseif ($sticks.Count -eq 3) { $channelMode = "Flex / Dual Channel (3 thanh)" }
-    elseif ($sticks.Count -eq 1) { $channelMode = U "Single Channel (1 thanh - C\u00F3 th\u1EC3 g\u1EAFn th\u00EAm 1 thanh c\u00F9ng bus \u0111\u1EC3 ch\u1EA1y Dual Channel)" }
+        $ramSummary = [ordered]@{
+            InstalledBytes     = $installedBytes
+            InstalledText      = (Format-BytesBinary $installedBytes)
+            UsableBytes        = $usableBytes
+            UsableText         = U ("{0} kh\u1EA3 d\u1EE5ng tr\u00EAn Windows (Ph\u1EA7n c\u1EE9ng / iGPU gi\u1EEF l\u1EA1i: {1})" -f (Format-BytesBinary $usableBytes), (Format-BytesBinary $reservedBytes))
+            CurrentUsageText   = U ("\u0110ang d\u00F9ng: {0} ({1}%) | C\u00F2n tr\u1ED1ng: {2}" -f (Format-BytesBinary $usedBytes), $usedPct, (Format-BytesBinary $freeBytes))
+            SlotsSummary       = U ("\u0110\u00E3 c\u1EAFm: $usedSlots / $totalSlots khe v\u1EADt l\u00FD (C\u00F2n tr\u1ED1ng: $freeSlots khe)")
+            ChannelMode        = $channelMode
+            PrimaryRamType     = $primaryRamType
+            HasUnderclock      = $hasMismatchSpeed
+            Sticks             = $sticks.ToArray()
+        }
 
-    $usedSlots = $sticks.Count
-    $freeSlots = [Math]::Max(0, ($totalSlots - $usedSlots))
+        # Mainboard & Upgrade Compatibility
+        $boardVendor  = Clean-HardwareString ([string](Get-PropValue $bb "Manufacturer" ""))
+        $boardProduct = Clean-HardwareString ([string](Get-PropValue $bb "Product" ""))
+        $boardVer     = Clean-HardwareString ([string](Get-PropValue $bb "Version" ""))
+        $boardSerial  = Clean-HardwareString ([string](Get-PropValue $bb "SerialNumber" ""))
 
-    $ramSummary = [ordered]@{
-        InstalledBytes     = $installedBytes
-        InstalledText      = (Format-BytesBinary $installedBytes)
-        UsableBytes        = $usableBytes
-        UsableText         = U ("{0} kh\u1EA3 d\u1EE5ng tr\u00EAn Windows (Ph\u1EA7n c\u1EE9ng / iGPU gi\u1EEF l\u1EA1i: {1})" -f (Format-BytesBinary $usableBytes), (Format-BytesBinary $reservedBytes))
-        CurrentUsageText   = U ("\u0110ang d\u00F9ng: {0} ({1}%) | C\u00F2n tr\u1ED1ng: {2}" -f (Format-BytesBinary $usedBytes), $usedPct, (Format-BytesBinary $freeBytes))
-        SlotsSummary       = U ("\u0110\u00E3 c\u1EAFm: $usedSlots / $totalSlots khe v\u1EADt l\u00FD (C\u00F2n tr\u1ED1ng: $freeSlots khe)")
-        ChannelMode        = $channelMode
-        PrimaryRamType     = $primaryRamType
-        HasUnderclock      = $hasMismatchSpeed
-        Sticks             = $sticks.ToArray()
-    }
+        $isLap = $false
+        if ($null -ne $SystemInfo) { $isLap = [bool](Get-PropValue $SystemInfo "IsLaptop" $false) }
+        $cpuNameVal = ""
+        $cpuSockVal = ""
+        if ($null -ne $CpuInfo) {
+            $cpuNameVal = [string](Get-PropValue $CpuInfo "Name" "")
+            $cpuSockVal = [string](Get-PropValue $CpuInfo "SocketRaw" "")
+        }
 
-    # Mainboard & Upgrade Compatibility
-    $boardVendor  = Clean-HardwareString ([string](Get-PropValue $bb "Manufacturer" ""))
-    $boardProduct = Clean-HardwareString ([string](Get-PropValue $bb "Product" ""))
-    $boardVer     = Clean-HardwareString ([string](Get-PropValue $bb "Version" ""))
-    $boardSerial  = Clean-HardwareString ([string](Get-PropValue $bb "SerialNumber" ""))
+        $compat = Resolve-PlatformCompatibility `
+            -BoardProduct $boardProduct `
+            -BoardVendor $boardVendor `
+            -CpuName $cpuNameVal `
+            -CpuSocketRaw $cpuSockVal `
+            -IsLaptop $isLap `
+            -RamSlots $totalSlots `
+            -DetectedRamType $primaryRamType `
+            -BiosMaxRamGB $biosMaxGB
 
-    $isLap = $false
-    if ($null -ne $SystemInfo) { $isLap = [bool](Get-PropValue $SystemInfo "IsLaptop" $false) }
-    $cpuNameVal = ""
-    $cpuSockVal = ""
-    if ($null -ne $CpuInfo) {
-        $cpuNameVal = [string](Get-PropValue $CpuInfo "Name" "")
-        $cpuSockVal = [string](Get-PropValue $CpuInfo "SocketRaw" "")
-    }
+        $boardSummary = [ordered]@{
+            Manufacturer         = $boardVendor
+            Model                = $boardProduct
+            Version              = $boardVer
+            SerialNumber         = $boardSerial
+            Chipset              = $compat.Chipset
+            StandardSocket       = $compat.StandardSocket
+            SupportedCpus        = $compat.SupportedCpus
+            TotalRamSlots        = $totalSlots
+            UsedRamSlots         = $usedSlots
+            FreeRamSlots         = $freeSlots
+            RamTypeSupported     = $compat.RamTypeSupported
+            MinRamSupported      = $compat.MinRamSupported
+            MaxRamSupported      = $compat.MaxRamSupported
+            CompatibleRamVendors = $compat.CompatibleRamVendors
+        }
 
-    $compat = Resolve-PlatformCompatibility `
-        -BoardProduct $boardProduct `
-        -BoardVendor $boardVendor `
-        -CpuName $cpuNameVal `
-        -CpuSocketRaw $cpuSockVal `
-        -IsLaptop $isLap `
-        -RamSlots $totalSlots `
-        -DetectedRamType $primaryRamType `
-        -BiosMaxRamGB $biosMaxGB
-
-    $boardSummary = [ordered]@{
-        Manufacturer         = $boardVendor
-        Model                = $boardProduct
-        Version              = $boardVer
-        SerialNumber         = $boardSerial
-        Chipset              = $compat.Chipset
-        StandardSocket       = $compat.StandardSocket
-        SupportedCpus        = $compat.SupportedCpus
-        TotalRamSlots        = $totalSlots
-        UsedRamSlots         = $usedSlots
-        FreeRamSlots         = $freeSlots
-        RamTypeSupported     = $compat.RamTypeSupported
-        MinRamSupported      = $compat.MinRamSupported
-        MaxRamSupported      = $compat.MaxRamSupported
-        CompatibleRamVendors = $compat.CompatibleRamVendors
-    }
-
-    return @{
-        Ram   = $ramSummary
-        Board = $boardSummary
+        return @{
+            Ram   = $ramSummary
+            Board = $boardSummary
+        }
+    } finally {
+        $ErrorActionPreference = $oldEap
     }
 }
 
 function Collect-StorageInfo {
-    param([AllowNull()][hashtable]$Mock = $null)
-    if ($null -ne $Mock -and $Mock.ContainsKey("Storage")) { return $Mock["Storage"] }
+    param([AllowNull()][System.Collections.IDictionary]$Mock = $null)
+    if ($null -ne $Mock -and $Mock.Contains("Storage")) { return $Mock["Storage"] }
 
-    $disks = New-Object System.Collections.Generic.List[object]
-    $physDisks = @()
-    if ($Script:IsWindowsOs) {
-        try {
-            if (Get-Command Get-PhysicalDisk -ErrorAction SilentlyContinue) {
-                $physDisks = @(Get-PhysicalDisk -ErrorAction Stop)
-            }
-        } catch {
-            $physDisks = @()
-        }
-    }
-
-    if ($physDisks.Count -gt 0) {
-        $dIdx = 0
-        foreach ($pd in $physDisks) {
-            $dIdx++
-            $model  = Clean-HardwareString ([string](Get-PropValue $pd "FriendlyName" ""))
-            $mfg    = Clean-HardwareString ([string](Get-PropValue $pd "Manufacturer" "")) ""
-            $serial = Clean-HardwareString ([string](Get-PropValue $pd "SerialNumber" "")) "N/A"
-            $fw     = Clean-HardwareString ([string](Get-PropValue $pd "FirmwareVersion" "")) "N/A"
-            $bus    = [string](Get-PropValue $pd "BusType" "Unknown")
-            $media  = [string](Get-PropValue $pd "MediaType" "Unspecified")
-            $spindle = [int64](Get-PropValue $pd "SpindleSpeed" 0)
-            $sizeB  = [double](Get-PropValue $pd "Size" 0)
-            $health = [string](Get-PropValue $pd "HealthStatus" "Unknown")
-
-            if ([string]::IsNullOrWhiteSpace($mfg) -or $mfg -match '(?i)(NVMe|Standard disk|GenDisk)') {
-                $mfg = Resolve-UsbOrPciVendor -DeviceId "" -RawManufacturer "" -DeviceName $model
-                if ($mfg -match 'HID/OEM') {
-                    if ($model -match '^(Samsung|WD|WDC|Kingston|Seagate|Crucial|CT\d|Micron|SK\s*hynix|HFS|HFM|KIOXIA|TOSHIBA|ADATA|LEXAR|Hikvision|SanDisk|Transcend|PNY|Intel|SOLIDIGM)') {
-                        $mfg = $Matches[1]
-                    } else {
-                        $mfg = "Storage OEM"
-                    }
-                }
-            }
-
-            $driveKind = "$media ($bus)"
-            if ($bus -match 'NVMe') { $driveKind = "SSD NVMe PCIe" }
-            elseif ($media -eq 'SSD') { $driveKind = "SSD $bus" }
-            elseif ($media -eq 'HDD') {
-                if ($spindle -gt 0 -and $spindle -lt 30000) {
-                    $driveKind = "HDD $bus ($spindle RPM)"
-                } else {
-                    $driveKind = "HDD $bus"
-                }
-            }
-
-            $smartNotes = New-Object System.Collections.Generic.List[string]
-            if ($health -eq "Healthy") { $smartNotes.Add((U "S\u1EE9c kh\u1ECFe: T\u1ED0T (Healthy)")) }
-            else { $smartNotes.Add((U "S\u1EE9c kh\u1ECFe: $health")) }
-
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    try {
+        $disks = New-Object System.Collections.Generic.List[object]
+        $physDisks = @()
+        if ($Script:IsWindowsOs) {
             try {
-                if (Get-Command Get-StorageReliabilityCounter -ErrorAction SilentlyContinue) {
-                    $rel = $pd | Get-StorageReliabilityCounter -ErrorAction Stop
-                    if ($null -ne $rel) {
-                        $temp = Get-PropValue $rel "Temperature" $null
-                        $poh  = Get-PropValue $rel "PowerOnHours" $null
-                        $wear = Get-PropValue $rel "Wear" $null
-                        if ($null -ne $temp -and [int]$temp -gt 0) {
-                            $smartNotes.Add((U "Nhi\u1EC7t \u0111\u1ED9: $temp \u00B0C"))
-                        }
-                        if ($null -ne $poh -and [int64]$poh -ge 0) {
-                            $days = [Math]::Round(([double]$poh / 24.0), 1)
-                            $smartNotes.Add((U "\u0110\u00E3 ch\u1EA1y: $poh gi\u1EDD (~$days ng\u00E0y)"))
-                        }
-                        if ($null -ne $wear -and [int]$wear -ge 0) {
-                            $smartNotes.Add((U "\u0110\u1ED9 hao m\u00F2n: $wear%"))
+                if (Get-Command Get-PhysicalDisk -ErrorAction SilentlyContinue) {
+                    $physDisks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue 2>$null)
+                }
+            } catch {
+                $physDisks = @()
+            }
+        }
+
+        if ($physDisks.Count -gt 0) {
+            $dIdx = 0
+            foreach ($pd in $physDisks) {
+                $dIdx++
+                $model   = Clean-HardwareString ([string](Get-PropValue $pd "FriendlyName" ""))
+                $mfg     = Clean-HardwareString ([string](Get-PropValue $pd "Manufacturer" "")) ""
+                $serial  = Clean-HardwareString ([string](Get-PropValue $pd "SerialNumber" "")) "N/A"
+                $fw      = Clean-HardwareString ([string](Get-PropValue $pd "FirmwareVersion" "")) "N/A"
+                $bus     = [string](Get-PropValue $pd "BusType" "Unknown")
+                $media   = [string](Get-PropValue $pd "MediaType" "Unspecified")
+                $spindle = To-Int64 (Get-PropValue $pd "SpindleSpeed" 0) 0
+                $sizeB   = To-Double (Get-PropValue $pd "Size" 0) 0.0
+                $health  = [string](Get-PropValue $pd "HealthStatus" "Unknown")
+
+                if ([string]::IsNullOrWhiteSpace($mfg) -or $mfg -match '(?i)(NVMe|Standard disk|GenDisk)') {
+                    $mfg = Resolve-UsbOrPciVendor -DeviceId "" -RawManufacturer "" -DeviceName $model
+                    if ($mfg -match 'HID/OEM') {
+                        if ($model -match '^(Samsung|WD|WDC|Kingston|Seagate|Crucial|CT\d|Micron|SK\s*hynix|HFS|HFM|KIOXIA|TOSHIBA|ADATA|LEXAR|Hikvision|SanDisk|Transcend|PNY|Intel|SOLIDIGM)') {
+                            $mfg = $Matches[1]
+                        } else {
+                            $mfg = "Storage OEM"
                         }
                     }
                 }
-            } catch { }
 
-            $disks.Add([ordered]@{
-                Index        = $dIdx
-                Model        = $model
-                Vendor       = $mfg
-                Type         = $driveKind
-                SerialNumber = $serial
-                Firmware     = $fw
-                SizeBytes    = [int64]$sizeB
-                CapacityText = (Format-BytesDecimalAndBinary $sizeB)
-                SmartSummary = ($smartNotes -join " | ")
-                IsHealthy    = ($health -eq "Healthy")
+                $driveKind = "$media ($bus)"
+                if ($bus -match 'NVMe') { $driveKind = "SSD NVMe PCIe" }
+                elseif ($media -eq 'SSD') { $driveKind = "SSD $bus" }
+                elseif ($media -eq 'HDD') {
+                    if ($spindle -gt 0 -and $spindle -lt 30000) {
+                        $driveKind = "HDD $bus ($spindle RPM)"
+                    } else {
+                        $driveKind = "HDD $bus"
+                    }
+                }
+
+                $smartNotes = New-Object System.Collections.Generic.List[string]
+                if ($health -eq "Healthy") { $smartNotes.Add((U "S\u1EE9c kh\u1ECFe: T\u1ED0T (Healthy)")) }
+                else { $smartNotes.Add((U "S\u1EE9c kh\u1ECFe: $health")) }
+
+                try {
+                    if (Get-Command Get-StorageReliabilityCounter -ErrorAction SilentlyContinue) {
+                        $rel = $pd | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue 2>$null
+                        if ($null -ne $rel) {
+                            $tempRaw = Get-PropValue $rel "Temperature" $null
+                            $pohRaw  = Get-PropValue $rel "PowerOnHours" $null
+                            $wearRaw = Get-PropValue $rel "Wear" $null
+                            if ($null -ne $tempRaw) {
+                                $temp = To-Int64 $tempRaw -1
+                                if ($temp -gt 0 -and $temp -lt 150) {
+                                    $smartNotes.Add((U "Nhi\u1EC7t \u0111\u1ED9: $temp \u00B0C"))
+                                }
+                            }
+                            if ($null -ne $pohRaw) {
+                                $poh = To-Int64 $pohRaw -1
+                                if ($poh -ge 0 -and $poh -lt 1000000) {
+                                    $days = [Math]::Round(([double]$poh / 24.0), 1)
+                                    $smartNotes.Add((U "\u0110\u00E3 ch\u1EA1y: $poh gi\u1EDD (~$days ng\u00E0y)"))
+                                }
+                            }
+                            if ($null -ne $wearRaw) {
+                                $wear = To-Int64 $wearRaw -1
+                                if ($wear -ge 0 -and $wear -le 100) {
+                                    $smartNotes.Add((U "\u0110\u1ED9 hao m\u00F2n: $wear%"))
+                                }
+                            }
+                        }
+                    }
+                } catch { }
+
+                $disks.Add([ordered]@{
+                    Index        = $dIdx
+                    Model        = $model
+                    Vendor       = $mfg
+                    Type         = $driveKind
+                    SerialNumber = $serial
+                    Firmware     = $fw
+                    SizeBytes    = [int64]$sizeB
+                    CapacityText = (Format-BytesDecimalAndBinary $sizeB)
+                    SmartSummary = ($smartNotes -join " | ")
+                    IsHealthy    = ($health -eq "Healthy")
+                })
+            }
+        } else {
+            # Fallback to Win32_DiskDrive
+            $wmiDisks = @(Get-SafeCim -ClassName "Win32_DiskDrive")
+            $dIdx = 0
+            foreach ($wd in $wmiDisks) {
+                $dIdx++
+                $model  = Clean-HardwareString ([string](Get-PropValue $wd "Model" ""))
+                $serial = Clean-HardwareString ([string](Get-PropValue $wd "SerialNumber" "")) "N/A"
+                $iface  = Clean-HardwareString ([string](Get-PropValue $wd "InterfaceType" ""))
+                $status = Clean-HardwareString ([string](Get-PropValue $wd "Status" "OK"))
+                $sizeB  = To-Double (Get-PropValue $wd "Size" 0) 0.0
+                $disks.Add([ordered]@{
+                    Index        = $dIdx
+                    Model        = $model
+                    Vendor       = "Disk OEM"
+                    Type         = $iface
+                    SerialNumber = $serial
+                    Firmware     = Clean-HardwareString ([string](Get-PropValue $wd "FirmwareRevision" "N/A"))
+                    SizeBytes    = [int64]$sizeB
+                    CapacityText = (Format-BytesDecimalAndBinary $sizeB)
+                    SmartSummary = "WMI Status: $status"
+                    IsHealthy    = ($status -eq "OK")
+                })
+            }
+        }
+
+        # Logical Partitions
+        $volumes = New-Object System.Collections.Generic.List[object]
+        $ldisks  = @(Get-SafeCim -ClassName "Win32_LogicalDisk" -Filter "DriveType=3 OR DriveType=2")
+        foreach ($ld in $ldisks) {
+            $devId = [string](Get-PropValue $ld "DeviceID" "")
+            $label = Clean-HardwareString ([string](Get-PropValue $ld "VolumeName" "")) (U "Kh\u00F4ng t\u00EAn")
+            $fs    = Clean-HardwareString ([string](Get-PropValue $ld "FileSystem" "RAW"))
+            $sz    = To-Double (Get-PropValue $ld "Size" 0) 0.0
+            $free  = To-Double (Get-PropValue $ld "FreeSpace" 0) 0.0
+            $used  = [Math]::Max(0.0, ($sz - $free))
+            $freePct = 0.0
+            if ($sz -gt 0) { $freePct = [Math]::Round(($free / $sz) * 100.0, 1) }
+            $dType = To-Int64 (Get-PropValue $ld "DriveType" 3) 3
+            $kind  = U "\u1ED4 c\u1ED1 \u0111\u1ECBnh"
+            if ($dType -eq 2) { $kind = U "USB / Th\u1EBB nh\u1EDB ngo\u00E0i" }
+
+            $volumes.Add([ordered]@{
+                Drive       = $devId
+                Label       = $label
+                Kind        = $kind
+                FileSystem  = $fs
+                TotalText   = (Format-BytesBinary $sz)
+                UsedText    = (Format-BytesBinary $used)
+                FreeText    = ("{0} ({1}%)" -f (Format-BytesBinary $free), $freePct)
             })
         }
-    } else {
-        # Fallback to Win32_DiskDrive
-        $wmiDisks = @(Get-SafeCim -ClassName "Win32_DiskDrive")
-        $dIdx = 0
-        foreach ($wd in $wmiDisks) {
-            $dIdx++
-            $model  = Clean-HardwareString ([string](Get-PropValue $wd "Model" ""))
-            $serial = Clean-HardwareString ([string](Get-PropValue $wd "SerialNumber" "")) "N/A"
-            $iface  = Clean-HardwareString ([string](Get-PropValue $wd "InterfaceType" ""))
-            $status = Clean-HardwareString ([string](Get-PropValue $wd "Status" "OK"))
-            $sizeB  = [double](Get-PropValue $wd "Size" 0)
-            $disks.Add([ordered]@{
-                Index        = $dIdx
-                Model        = $model
-                Vendor       = "Disk OEM"
-                Type         = $iface
-                SerialNumber = $serial
-                Firmware     = Clean-HardwareString ([string](Get-PropValue $wd "FirmwareRevision" "N/A"))
-                SizeBytes    = [int64]$sizeB
-                CapacityText = (Format-BytesDecimalAndBinary $sizeB)
-                SmartSummary = "WMI Status: $status"
-                IsHealthy    = ($status -eq "OK")
-            })
+
+        return [ordered]@{
+            PhysicalDisks = $disks.ToArray()
+            Volumes       = $volumes.ToArray()
         }
-    }
-
-    # Logical Partitions
-    $volumes = New-Object System.Collections.Generic.List[object]
-    $ldisks  = @(Get-SafeCim -ClassName "Win32_LogicalDisk" -Filter "DriveType=3 OR DriveType=2")
-    foreach ($ld in $ldisks) {
-        $devId = [string](Get-PropValue $ld "DeviceID" "")
-        $label = Clean-HardwareString ([string](Get-PropValue $ld "VolumeName" "")) (U "Kh\u00F4ng t\u00EAn")
-        $fs    = Clean-HardwareString ([string](Get-PropValue $ld "FileSystem" "RAW"))
-        $sz    = [double](Get-PropValue $ld "Size" 0)
-        $free  = [double](Get-PropValue $ld "FreeSpace" 0)
-        $used  = [Math]::Max(0.0, ($sz - $free))
-        $freePct = 0.0
-        if ($sz -gt 0) { $freePct = [Math]::Round(($free / $sz) * 100.0, 1) }
-        $dType = [int](Get-PropValue $ld "DriveType" 3)
-        $kind  = U "\u1ED4 c\u1ED1 \u0111\u1ECBnh"
-        if ($dType -eq 2) { $kind = U "USB / Th\u1EBB nh\u1EDB ngo\u00E0i" }
-
-        $volumes.Add([ordered]@{
-            Drive       = $devId
-            Label       = $label
-            Kind        = $kind
-            FileSystem  = $fs
-            TotalText   = (Format-BytesBinary $sz)
-            UsedText    = (Format-BytesBinary $used)
-            FreeText    = ("{0} ({1}%)" -f (Format-BytesBinary $free), $freePct)
-        })
-    }
-
-    return [ordered]@{
-        PhysicalDisks = $disks.ToArray()
-        Volumes       = $volumes.ToArray()
+    } finally {
+        $ErrorActionPreference = $oldEap
     }
 }
 
 function Collect-GpuAndMonitorInfo {
     param(
         [int64]$UsableSystemRamBytes = 0,
-        [AllowNull()][hashtable]$Mock = $null
+        [AllowNull()][System.Collections.IDictionary]$Mock = $null
     )
-    if ($null -ne $Mock -and $Mock.ContainsKey("Gpu")) { return $Mock["Gpu"] }
+    if ($null -ne $Mock -and $Mock.Contains("Gpu")) { return $Mock["Gpu"] }
 
-    # Read true 64-bit VRAM from Display Class Registry to avoid 4GB uint32 AdapterRAM cap
-    $regVramByDesc = @{}
-    if ($Script:IsWindowsOs) {
-        $dispClassPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
-        try {
-            $subKeys = @(Get-ChildItem -Path $dispClassPath -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })
-            foreach ($sk in $subKeys) {
-                try {
-                    $props = Get-ItemProperty -LiteralPath $sk.PSPath -ErrorAction Stop
-                    $desc  = [string](Get-PropValue $props "DriverDesc" "")
-                    $qw    = Get-PropValue $props "HardwareInformation.qwMemorySize" $null
-                    $mem32 = Get-PropValue $props "HardwareInformation.MemorySize" $null
-                    $bytes = Convert-RegistryVramBytes $qw
-                    if ($bytes -le 0) { $bytes = Convert-RegistryVramBytes $mem32 }
-                    if (-not [string]::IsNullOrWhiteSpace($desc) -and $bytes -gt 0) {
-                        $keyDesc = $desc.Trim().ToUpperInvariant()
-                        if ((-not $regVramByDesc.ContainsKey($keyDesc)) -or ([int64]$regVramByDesc[$keyDesc] -lt $bytes)) {
-                            $regVramByDesc[$keyDesc] = $bytes
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    try {
+        # Read true 64-bit VRAM via .NET Registry.LocalMachine.OpenSubKey so we NEVER touch
+        # the SYSTEM-only 'Properties' subkey that causes Get-ChildItem SecurityException on PS 5.1!
+        $regVramByDesc = @{}
+        if ($Script:IsWindowsOs) {
+            $dispSubPath = "SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+            $baseKey = $null
+            try {
+                $baseKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($dispSubPath, $false)
+                if ($null -ne $baseKey) {
+                    foreach ($skName in @($baseKey.GetSubKeyNames())) {
+                        if ($skName -notmatch '^\d{4}$') { continue }
+                        $subKey = $null
+                        try {
+                            $subKey = $baseKey.OpenSubKey($skName, $false)
+                            if ($null -ne $subKey) {
+                                $desc  = [string]$subKey.GetValue("DriverDesc", "")
+                                $qw    = $subKey.GetValue("HardwareInformation.qwMemorySize", $null)
+                                $mem32 = $subKey.GetValue("HardwareInformation.MemorySize", $null)
+                                $bytes = Convert-RegistryVramBytes $qw
+                                if ($bytes -le 0) { $bytes = Convert-RegistryVramBytes $mem32 }
+                                if (-not [string]::IsNullOrWhiteSpace($desc) -and $bytes -gt 0) {
+                                    $keyDesc = $desc.Trim().ToUpperInvariant()
+                                    if ((-not $regVramByDesc.ContainsKey($keyDesc)) -or ([int64]$regVramByDesc[$keyDesc] -lt $bytes)) {
+                                        $regVramByDesc[$keyDesc] = $bytes
+                                    }
+                                }
+                            }
+                        } catch {
+                        } finally {
+                            if ($null -ne $subKey) { $subKey.Dispose() }
                         }
                     }
-                } catch { }
+                }
+            } catch {
+            } finally {
+                if ($null -ne $baseKey) { $baseKey.Dispose() }
             }
-        } catch { }
-    }
-
-    $sharedSysBytes = [int64]0
-    if ($UsableSystemRamBytes -gt 0) {
-        $sharedSysBytes = [int64][Math]::Floor([double]$UsableSystemRamBytes / 2.0)
-    }
-
-    $vcList = @(Get-SafeCim -ClassName "Win32_VideoController")
-    $gpus   = New-Object System.Collections.Generic.List[object]
-    $onboardSummaries  = New-Object System.Collections.Generic.List[string]
-    $discreteSummaries = New-Object System.Collections.Generic.List[string]
-    $gIdx = 0
-
-    foreach ($vc in $vcList) {
-        $gIdx++
-        $name   = Clean-HardwareString ([string](Get-PropValue $vc "Name" ""))
-        $vendor = Clean-HardwareString ([string](Get-PropValue $vc "AdapterCompatibility" ""))
-        $pnpId  = [string](Get-PropValue $vc "PNPDeviceID" "")
-        $drvVer = Clean-HardwareString ([string](Get-PropValue $vc "DriverVersion" "N/A"))
-        $hRes   = [int](Get-PropValue $vc "CurrentHorizontalResolution" 0)
-        $vRes   = [int](Get-PropValue $vc "CurrentVerticalResolution" 0)
-        $hz     = [int](Get-PropValue $vc "CurrentRefreshRate" 0)
-
-        $wmiBytes = [int64](Get-PropValue $vc "AdapterRAM" 0)
-        if ($wmiBytes -lt 0 -and $wmiBytes -ge -2147483648) {
-            $wmiBytes = $wmiBytes + [int64]4294967296
-        }
-        $trueBytes = $wmiBytes
-        $lookupKey = $name.ToUpperInvariant()
-        if ($regVramByDesc.ContainsKey($lookupKey) -and [int64]$regVramByDesc[$lookupKey] -gt 0) {
-            $trueBytes = [int64]$regVramByDesc[$lookupKey]
         }
 
-        # Classify Onboard (iGPU) vs Discrete (dGPU) vs Virtual
-        $role = "Onboard (iGPU)"
-        $isVirtual = $false
-        $isDiscrete = $false
-
-        if ($name -match '(?i)(Microsoft Basic Display|Hyper-V|VMware|VirtualBox|QXL|Parsec|Citrix|TeamViewer|AnyDesk|Remote|Indirect Display)') {
-            $role = U "Card hi\u1EC3n th\u1ECB \u1EA2o / Remote"
-            $isVirtual = $true
-        }
-        elseif ($name -match '(?i)(NVIDIA|GeForce|Quadro|RTX|GTX|Tesla)' -or $pnpId -match '(?i)VEN_10DE') {
-            $role = U "CARD R\u1EDCI (Discrete dGPU)"
-            $isDiscrete = $true
-        }
-        elseif ($name -match '(?i)(Radeon\s+RX\s+\d|Radeon\s+Pro\s+|FirePro|Radeon\s+VII|Radeon\s+HD\s+[5678]\d{3}|Radeon\s+R[79]\s+)') {
-            $role = U "CARD R\u1EDCI (Discrete dGPU)"
-            $isDiscrete = $true
-        }
-        elseif ($name -match '(?i)Intel.*Arc\s+[AB]\d{3}') {
-            $role = U "CARD R\u1EDCI (Discrete dGPU)"
-            $isDiscrete = $true
-        }
-        else {
-            $role = U "CARD ONBOARD T\u00CDCH H\u1EE2P (iGPU)"
+        $sharedSysBytes = [int64]0
+        if ($UsableSystemRamBytes -gt 0) {
+            $sharedSysBytes = [int64][Math]::Floor([double]$UsableSystemRamBytes / 2.0)
         }
 
-        $dedText   = Format-BytesBinary $trueBytes
-        $shareText = Format-BytesBinary $sharedSysBytes
-        $totBytes  = $trueBytes + $sharedSysBytes
-        $totText   = Format-BytesBinary $totBytes
+        $vcList = @(Get-SafeCim -ClassName "Win32_VideoController")
+        $gpus   = New-Object System.Collections.Generic.List[object]
+        $onboardSummaries  = New-Object System.Collections.Generic.List[string]
+        $discreteSummaries = New-Object System.Collections.Generic.List[string]
+        $gIdx = 0
 
-        if ($isVirtual) {
-            $shareText = "N/A"
-            $totText   = $dedText
-        } elseif ($isDiscrete) {
-            $discreteSummaries.Add((U "$name (VRAM r\u1EDDi: $dedText + Share t\u1ED1i \u0111a: $shareText = T\u1ED5ng: $totText)"))
-        } else {
-            $onboardSummaries.Add((U "$name (VRAM d\u00E0nh ri\u00EAng UMA: $dedText + Share RAM h\u1EC7 th\u1ED1ng: $shareText)"))
+        foreach ($vc in $vcList) {
+            $gIdx++
+            $name   = Clean-HardwareString ([string](Get-PropValue $vc "Name" ""))
+            $vendor = Clean-HardwareString ([string](Get-PropValue $vc "AdapterCompatibility" ""))
+            $pnpId  = [string](Get-PropValue $vc "PNPDeviceID" "")
+            $drvVer = Clean-HardwareString ([string](Get-PropValue $vc "DriverVersion" "N/A"))
+            $hRes   = To-Int64 (Get-PropValue $vc "CurrentHorizontalResolution" 0) 0
+            $vRes   = To-Int64 (Get-PropValue $vc "CurrentVerticalResolution" 0) 0
+            $hz     = To-Int64 (Get-PropValue $vc "CurrentRefreshRate" 0) 0
+            if ($hz -lt 0 -or $hz -gt 1000) { $hz = 0 }
+
+            $wmiBytes = To-Int64 (Get-PropValue $vc "AdapterRAM" 0) 0
+            if ($wmiBytes -lt 0 -and $wmiBytes -ge -2147483648) {
+                $wmiBytes = $wmiBytes + [int64]4294967296
+            }
+            $trueBytes = $wmiBytes
+            $lookupKey = $name.ToUpperInvariant()
+            if ($regVramByDesc.ContainsKey($lookupKey) -and [int64]$regVramByDesc[$lookupKey] -gt 0) {
+                $trueBytes = [int64]$regVramByDesc[$lookupKey]
+            }
+
+            # Classify Onboard (iGPU) vs Discrete (dGPU) vs Virtual
+            $role = "Onboard (iGPU)"
+            $isVirtual = $false
+            $isDiscrete = $false
+
+            if ($name -match '(?i)(Microsoft Basic Display|Hyper-V|VMware|VirtualBox|QXL|Parsec|Citrix|TeamViewer|AnyDesk|Remote|Indirect Display)') {
+                $role = U "Card hi\u1EC3n th\u1ECB \u1EA2o / Remote"
+                $isVirtual = $true
+            }
+            elseif ($name -match '(?i)(NVIDIA|GeForce|Quadro|RTX|GTX|Tesla)' -or $pnpId -match '(?i)VEN_10DE') {
+                $role = U "CARD R\u1EDCI (Discrete dGPU)"
+                $isDiscrete = $true
+            }
+            elseif ($name -match '(?i)(Radeon\s+RX\s+\d|Radeon\s+Pro\s+|FirePro|Radeon\s+VII|Radeon\s+HD\s+[5678]\d{3}|Radeon\s+R[79]\s+)') {
+                $role = U "CARD R\u1EDCI (Discrete dGPU)"
+                $isDiscrete = $true
+            }
+            elseif ($name -match '(?i)Intel.*Arc\s+[AB]\d{3}') {
+                $role = U "CARD R\u1EDCI (Discrete dGPU)"
+                $isDiscrete = $true
+            }
+            else {
+                $role = U "CARD ONBOARD T\u00CDCH H\u1EE2P (iGPU)"
+            }
+
+            $dedText   = Format-BytesBinary $trueBytes
+            $shareText = Format-BytesBinary $sharedSysBytes
+            $totBytes  = $trueBytes + $sharedSysBytes
+            $totText   = Format-BytesBinary $totBytes
+
+            if ($isVirtual) {
+                $shareText = "N/A"
+                $totText   = $dedText
+            } elseif ($isDiscrete) {
+                $discreteSummaries.Add((U "$name (VRAM r\u1EDDi: $dedText + Share t\u1ED1i \u0111a: $shareText = T\u1ED5ng: $totText)"))
+            } else {
+                $onboardSummaries.Add((U "$name (VRAM d\u00E0nh ri\u00EAng UMA: $dedText + Share RAM h\u1EC7 th\u1ED1ng: $shareText)"))
+            }
+
+            $resText = U "Ch\u01B0a xu\u1EA5t h\u00ECnh tr\u1EF1c ti\u1EBFp (Standby / Render Secondary)"
+            if ($hRes -gt 0 -and $vRes -gt 0) {
+                if ($hz -gt 0) {
+                    $resText = "${hRes} x ${vRes} @ ${hz} Hz"
+                } else {
+                    $resText = "${hRes} x ${vRes}"
+                }
+            }
+
+            $gpus.Add([ordered]@{
+                Index               = $gIdx
+                Name                = $name
+                Vendor              = $vendor
+                Role                = $role
+                IsDiscrete          = $isDiscrete
+                DedicatedVramBytes  = $trueBytes
+                DedicatedVramText   = $dedText
+                SharedMemoryBytes   = $sharedSysBytes
+                SharedMemoryText    = $shareText
+                TotalGraphicsText   = $totText
+                ResolutionAndHz     = $resText
+                DriverVersion       = $drvVer
+            })
         }
 
-        $resText = U "Ch\u01B0a xu\u1EA5t h\u00ECnh tr\u1EF1c ti\u1EBFp (Standby / Render Secondary)"
-        if ($hRes -gt 0 -and $vRes -gt 0) {
-            $resText = "${hRes} x ${vRes} @ ${hz} Hz"
+        # Connected Monitors via EDID (WmiMonitorID)
+        $monitors = New-Object System.Collections.Generic.List[object]
+        $edidList = @(Get-SafeCim -ClassName "WmiMonitorID" -Namespace "root\wmi")
+        foreach ($ed in $edidList) {
+            $mfgBytes  = Get-PropValue $ed "ManufacturerName" $null
+            $nameBytes = Get-PropValue $ed "UserFriendlyName" $null
+            $serBytes  = Get-PropValue $ed "SerialNumberID" $null
+            $yr        = To-Int64 (Get-PropValue $ed "YearOfManufacture" 0) 0
+
+            $mfgCode = ""
+            if ($null -ne $mfgBytes) {
+                $chars = @($mfgBytes | ForEach-Object { To-Int64 $_ 0 } | Where-Object { $_ -ge 32 -and $_ -le 126 } | ForEach-Object { [char][int]$_ })
+                $mfgCode = -join $chars
+            }
+            $monName = ""
+            if ($null -ne $nameBytes) {
+                $chars = @($nameBytes | ForEach-Object { To-Int64 $_ 0 } | Where-Object { $_ -ge 32 -and $_ -le 126 } | ForEach-Object { [char][int]$_ })
+                $monName = (-join $chars).Trim()
+            }
+            $monSer = ""
+            if ($null -ne $serBytes) {
+                $chars = @($serBytes | ForEach-Object { To-Int64 $_ 0 } | Where-Object { $_ -ge 32 -and $_ -le 126 } | ForEach-Object { [char][int]$_ })
+                $monSer = (-join $chars).Trim()
+            }
+            $vendorFull = Resolve-EdidManufacturer $mfgCode
+            if ([string]::IsNullOrWhiteSpace($monName)) { $monName = U "M\u00E0n h\u00ECnh t\u00EDch h\u1EE3p / Generic Panel" }
+            if ([string]::IsNullOrWhiteSpace($monSer))  { $monSer = "N/A" }
+
+            $monitors.Add([ordered]@{
+                Vendor = $vendorFull
+                Model  = $monName
+                Serial = $monSer
+                Year   = $yr
+            })
         }
 
-        $gpus.Add([ordered]@{
-            Index               = $gIdx
-            Name                = $name
-            Vendor              = $vendor
-            Role                = $role
-            IsDiscrete          = $isDiscrete
-            DedicatedVramBytes  = $trueBytes
-            DedicatedVramText   = $dedText
-            SharedMemoryBytes   = $sharedSysBytes
-            SharedMemoryText    = $shareText
-            TotalGraphicsText   = $totText
-            ResolutionAndHz     = $resText
-            DriverVersion       = $drvVer
-        })
-    }
+        $onboardLine = U "Kh\u00F4ng c\u00F3 Card Onboard (CPU d\u00F2ng F/X kh\u00F4ng t\u00EDch h\u1EE3p iGPU ho\u1EB7c \u0111\u00E3 t\u1EAFt trong BIOS)"
+        if ($onboardSummaries.Count -gt 0) { $onboardLine = ($onboardSummaries -join " ; ") }
 
-    # Connected Monitors via EDID (WmiMonitorID)
-    $monitors = New-Object System.Collections.Generic.List[object]
-    $edidList = @(Get-SafeCim -ClassName "WmiMonitorID" -Namespace "root\wmi")
-    foreach ($ed in $edidList) {
-        $mfgBytes  = Get-PropValue $ed "ManufacturerName" $null
-        $nameBytes = Get-PropValue $ed "UserFriendlyName" $null
-        $serBytes  = Get-PropValue $ed "SerialNumberID" $null
-        $yr        = Get-PropValue $ed "YearOfManufacture" 0
+        $discreteLine = U "Kh\u00F4ng l\u1EAFp Card \u0111\u1ED3 h\u1ECDa r\u1EDDi (M\u00E1y ch\u1EC9 s\u1EED d\u1EE5ng GPU t\u00EDch h\u1EE3p Onboard)"
+        if ($discreteSummaries.Count -gt 0) { $discreteLine = ($discreteSummaries -join " ; ") }
 
-        $mfgCode = ""
-        if ($null -ne $mfgBytes) {
-            $chars = @($mfgBytes | Where-Object { $_ -gt 0 } | ForEach-Object { [char]$_ })
-            $mfgCode = -join $chars
+        return [ordered]@{
+            OnboardSummary    = $onboardLine
+            SharedRamSummary  = U ("T\u1ED1i \u0111a {0} (Windows t\u1EF1 \u0111\u1ED9ng c\u1EA5p ph\u00E1t \u0111\u1ED9ng t\u1EEB ~50% RAM h\u1EC7 th\u1ED1ng khi c\u1EA7n)" -f (Format-BytesBinary $sharedSysBytes))
+            DiscreteSummary   = $discreteLine
+            Adapters          = $gpus.ToArray()
+            Monitors          = $monitors.ToArray()
         }
-        $monName = ""
-        if ($null -ne $nameBytes) {
-            $chars = @($nameBytes | Where-Object { $_ -gt 0 } | ForEach-Object { [char]$_ })
-            $monName = (-join $chars).Trim()
-        }
-        $monSer = ""
-        if ($null -ne $serBytes) {
-            $chars = @($serBytes | Where-Object { $_ -gt 0 } | ForEach-Object { [char]$_ })
-            $monSer = (-join $chars).Trim()
-        }
-        $vendorFull = Resolve-EdidManufacturer $mfgCode
-        if ([string]::IsNullOrWhiteSpace($monName)) { $monName = U "M\u00E0n h\u00ECnh t\u00EDch h\u1EE3p / Generic Panel" }
-        if ([string]::IsNullOrWhiteSpace($monSer))  { $monSer = "N/A" }
-
-        $monitors.Add([ordered]@{
-            Vendor = $vendorFull
-            Model  = $monName
-            Serial = $monSer
-            Year   = $yr
-        })
-    }
-
-    $onboardLine = U "Kh\u00F4ng c\u00F3 Card Onboard (CPU d\u00F2ng F/X kh\u00F4ng t\u00EDch h\u1EE3p iGPU ho\u1EB7c \u0111\u00E3 t\u1EAFt trong BIOS)"
-    if ($onboardSummaries.Count -gt 0) { $onboardLine = ($onboardSummaries -join " ; ") }
-
-    $discreteLine = U "Kh\u00F4ng l\u1EAFp Card \u0111\u1ED3 h\u1ECDa r\u1EDDi (M\u00E1y ch\u1EC9 s\u1EED d\u1EE5ng GPU t\u00EDch h\u1EE3p Onboard)"
-    if ($discreteSummaries.Count -gt 0) { $discreteLine = ($discreteSummaries -join " ; ") }
-
-    return [ordered]@{
-        OnboardSummary    = $onboardLine
-        SharedRamSummary  = U ("T\u1ED1i \u0111a {0} (Windows t\u1EF1 \u0111\u1ED9ng c\u1EA5p ph\u00E1t \u0111\u1ED9ng t\u1EEB ~50% RAM h\u1EC7 th\u1ED1ng khi c\u1EA7n)" -f (Format-BytesBinary $sharedSysBytes))
-        DiscreteSummary   = $discreteLine
-        Adapters          = $gpus.ToArray()
-        Monitors          = $monitors.ToArray()
+    } finally {
+        $ErrorActionPreference = $oldEap
     }
 }
 
@@ -1677,17 +1932,28 @@ function Get-BusReportedDeviceName {
     if (-not $Script:IsWindowsOs -or [string]::IsNullOrWhiteSpace($InstanceId)) {
         return $FallbackName
     }
+    $oldEap  = $ErrorActionPreference
+    $oldWarn = $WarningPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    $WarningPreference     = "SilentlyContinue"
     try {
         if (Get-Command Get-PnpDeviceProperty -ErrorAction SilentlyContinue) {
-            $prop = Get-PnpDeviceProperty -InstanceId $InstanceId -KeyName "DEVPKEY_Device_BusReportedDeviceDesc" -ErrorAction Stop
-            if ($null -ne $prop -and -not [string]::IsNullOrWhiteSpace([string]$prop.Data)) {
-                $busDesc = ([string]$prop.Data).Trim()
-                if ($busDesc.Length -ge 3 -and $busDesc -notmatch '(?i)^(USB Composite Device|USB Input Device)$') {
-                    return $busDesc
+            $prop = Get-PnpDeviceProperty -InstanceId $InstanceId -KeyName "DEVPKEY_Device_BusReportedDeviceDesc" -ErrorAction SilentlyContinue 2>$null
+            if ($null -ne $prop) {
+                $rawData = Get-PropValue $prop "Data" $null
+                if ($null -ne $rawData -and -not [string]::IsNullOrWhiteSpace([string]$rawData)) {
+                    $busDesc = ([string]$rawData).Trim()
+                    if ($busDesc.Length -ge 3 -and $busDesc -notmatch '(?i)^(USB Composite Device|USB Input Device)$') {
+                        return $busDesc
+                    }
                 }
             }
         }
-    } catch { }
+    } catch {
+    } finally {
+        $ErrorActionPreference = $oldEap
+        $WarningPreference     = $oldWarn
+    }
     return $FallbackName
 }
 
@@ -1704,126 +1970,132 @@ function Resolve-ConnectionBusLabel {
 }
 
 function Collect-PeripheralsInfo {
-    param([AllowNull()][hashtable]$Mock = $null)
-    if ($null -ne $Mock -and $Mock.ContainsKey("Peripherals")) { return $Mock["Peripherals"] }
+    param([AllowNull()][System.Collections.IDictionary]$Mock = $null)
+    if ($null -ne $Mock -and $Mock.Contains("Peripherals")) { return $Mock["Peripherals"] }
 
-    $items = New-Object System.Collections.Generic.List[object]
-    $seenKeys = @{}
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    try {
+        $items = New-Object System.Collections.Generic.List[object]
+        $seenKeys = @{}
 
-    $pnpEntities = @(Get-SafeCim -ClassName "Win32_PnPEntity" -Filter "Status='OK'")
-    foreach ($dev in $pnpEntities) {
-        $pnpClass = [string](Get-PropValue $dev "PNPClass" "")
-        $name     = Clean-HardwareString ([string](Get-PropValue $dev "Name" "")) ""
-        $devId    = [string](Get-PropValue $dev "DeviceID" "")
-        $rawMfg   = [string](Get-PropValue $dev "Manufacturer" "")
+        $pnpEntities = @(Get-SafeCim -ClassName "Win32_PnPEntity" -Filter "Status='OK'")
+        foreach ($dev in $pnpEntities) {
+            $pnpClass = [string](Get-PropValue $dev "PNPClass" "")
+            $name     = Clean-HardwareString ([string](Get-PropValue $dev "Name" "")) ""
+            $devId    = [string](Get-PropValue $dev "DeviceID" "")
+            $rawMfg   = [string](Get-PropValue $dev "Manufacturer" "")
 
-        if ([string]::IsNullOrWhiteSpace($name)) { continue }
+            if ([string]::IsNullOrWhiteSpace($name)) { continue }
 
-        $category = ""
-        switch -Regex ($pnpClass) {
-            '^Keyboard$'      { $category = U "B\u00E0n ph\u00EDm (Keyboard)" }
-            '^Mouse$'         { $category = U "Chu\u1ED9t (Mouse)" }
-            '^AudioEndpoint$' { $category = U "Loa / Tai nghe / Micro (Audio)" }
-            '^MEDIA$'         {
-                if ($name -notmatch '(?i)(Microsoft Streaming|Wave|Proxy)') {
-                    $category = U "Chip \u00C2m thanh / Thi\u1EBFt b\u1ECB Audio"
+            $category = ""
+            switch -Regex ($pnpClass) {
+                '^Keyboard$'      { $category = U "B\u00E0n ph\u00EDm (Keyboard)" }
+                '^Mouse$'         { $category = U "Chu\u1ED9t (Mouse)" }
+                '^AudioEndpoint$' { $category = U "Loa / Tai nghe / Micro (Audio)" }
+                '^MEDIA$'         {
+                    if ($name -notmatch '(?i)(Microsoft Streaming|Wave|Proxy)') {
+                        $category = U "Chip \u00C2m thanh / Thi\u1EBFt b\u1ECB Audio"
+                    }
+                }
+                '^(Camera|Image)$' { $category = U "Webcam / M\u00E1y \u1EA3nh / Scanner" }
+                '^Printer$'       {
+                    if ($name -notmatch '(?i)(Microsoft Print to PDF|Microsoft XPS|OneNote|Fax|Root Print Queue)') {
+                        $category = U "M\u00E1y in (Printer)"
+                    }
+                }
+                '^Bluetooth$'     {
+                    if ($name -notmatch '(?i)(Enumerator|RFCOMM|Service|Protocol|Transport)') {
+                        $category = U "Thi\u1EBFt b\u1ECB Bluetooth"
+                    }
                 }
             }
-            '^(Camera|Image)$' { $category = U "Webcam / M\u00E1y \u1EA3nh / Scanner" }
-            '^Printer$'       {
-                if ($name -notmatch '(?i)(Microsoft Print to PDF|Microsoft XPS|OneNote|Fax|Root Print Queue)') {
-                    $category = U "M\u00E1y in (Printer)"
-                }
-            }
-            '^Bluetooth$'     {
-                if ($name -notmatch '(?i)(Enumerator|RFCOMM|Service|Protocol|Transport)') {
-                    $category = U "Thi\u1EBFt b\u1ECB Bluetooth"
-                }
-            }
-        }
 
-        if ([string]::IsNullOrEmpty($category)) { continue }
+            if ([string]::IsNullOrEmpty($category)) { continue }
 
-        $realName = Get-BusReportedDeviceName -InstanceId $devId -FallbackName $name
-        if ($realName -ne $name -and $name -notmatch [regex]::Escape($realName)) {
-            $displayName = "$realName ($name)"
-        } else {
-            $displayName = $realName
-        }
-
-        $vendor = Resolve-UsbOrPciVendor -DeviceId $devId -RawManufacturer $rawMfg -DeviceName $displayName
-        $conn   = Resolve-ConnectionBusLabel -DeviceId $devId
-
-        # Deduplicate multi-interface USB HID siblings with identical category + display name + VID
-        $vidPart = ""
-        if ($devId -match '(VID_[0-9A-Fa-f]{4}&PID_[0-9A-Fa-f]{4})') {
-            $vidPart = $Matches[1].ToUpperInvariant()
-        }
-        $dedupKey = "$category|$displayName|$vidPart"
-        if ($seenKeys.ContainsKey($dedupKey)) { continue }
-        $seenKeys[$dedupKey] = $true
-
-        $items.Add([ordered]@{
-            Category   = $category
-            Name       = $displayName
-            Vendor     = $vendor
-            Connection = $conn
-            DeviceId   = $devId
-        })
-    }
-
-    # Active Network Adapters (LAN / Wi-Fi)
-    $netList = New-Object System.Collections.Generic.List[object]
-    $nics = @(Get-SafeCim -ClassName "Win32_NetworkAdapter" -Filter "PhysicalAdapter=True")
-    $nicCfgs = @{}
-    foreach ($cfg in @(Get-SafeCim -ClassName "Win32_NetworkAdapterConfiguration" -Filter "IPEnabled=True")) {
-        $idxKey = [int](Get-PropValue $cfg "Index" -1)
-        if ($idxKey -ge 0) { $nicCfgs[$idxKey] = $cfg }
-    }
-
-    foreach ($nic in $nics) {
-        $nName = Clean-HardwareString ([string](Get-PropValue $nic "Name" "")) ""
-        if ([string]::IsNullOrWhiteSpace($nName)) { continue }
-        if ($nName -match '(?i)(Virtual|WAN Miniport|TAP-Windows|Hyper-V|VMware|Loopback|Bluetooth Device \(Personal Area)') { continue }
-
-        $idxKey   = [int](Get-PropValue $nic "Index" -1)
-        $mac      = Clean-HardwareString ([string](Get-PropValue $nic "MACAddress" "N/A"))
-        $pnpId    = [string](Get-PropValue $nic "PNPDeviceID" "")
-        $rawMfg   = [string](Get-PropValue $nic "Manufacturer" "")
-        $vendor   = Resolve-UsbOrPciVendor -DeviceId $pnpId -RawManufacturer $rawMfg -DeviceName $nName
-        $spdBits  = [double](Get-PropValue $nic "Speed" 0)
-        $netConn  = [int](Get-PropValue $nic "NetConnectionStatus" 0)
-
-        $spdStr = U "Ng\u1EAFt k\u1EBFt n\u1ED1i"
-        if ($netConn -eq 2) {
-            if ($spdBits -ge 1000000000) {
-                $spdStr = U ("{0:N1} Gbps (\u0110ang k\u1EBFt n\u1ED1i)" -f ($spdBits / 1000000000.0))
-            } elseif ($spdBits -ge 1000000) {
-                $spdStr = U ("{0:N0} Mbps (\u0110ang k\u1EBFt n\u1ED1i)" -f ($spdBits / 1000000.0))
+            $realName = Get-BusReportedDeviceName -InstanceId $devId -FallbackName $name
+            if ($realName -ne $name -and $name -notmatch [regex]::Escape($realName)) {
+                $displayName = "$realName ($name)"
             } else {
-                $spdStr = U "\u0110ang k\u1EBFt n\u1ED1i"
+                $displayName = $realName
             }
+
+            $vendor = Resolve-UsbOrPciVendor -DeviceId $devId -RawManufacturer $rawMfg -DeviceName $displayName
+            $conn   = Resolve-ConnectionBusLabel -DeviceId $devId
+
+            # Deduplicate multi-interface USB HID siblings with identical category + display name + VID
+            $vidPart = ""
+            if ($devId -match '(VID_[0-9A-Fa-f]{4}&PID_[0-9A-Fa-f]{4})') {
+                $vidPart = $Matches[1].ToUpperInvariant()
+            }
+            $dedupKey = "$category|$displayName|$vidPart"
+            if ($seenKeys.ContainsKey($dedupKey)) { continue }
+            $seenKeys[$dedupKey] = $true
+
+            $items.Add([ordered]@{
+                Category   = $category
+                Name       = $displayName
+                Vendor     = $vendor
+                Connection = $conn
+                DeviceId   = $devId
+            })
         }
 
-        $ipText = U "Ch\u01B0a c\u1EA5p IP"
-        if ($nicCfgs.ContainsKey($idxKey)) {
-            $ips = @(Get-PropValue $nicCfgs[$idxKey] "IPAddress" @())
-            $ipv4 = @($ips | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' })
-            if ($ipv4.Count -gt 0) { $ipText = ($ipv4 -join ", ") }
+        # Active Network Adapters (LAN / Wi-Fi)
+        $netList = New-Object System.Collections.Generic.List[object]
+        $nics = @(Get-SafeCim -ClassName "Win32_NetworkAdapter" -Filter "PhysicalAdapter=True")
+        $nicCfgs = @{}
+        foreach ($cfg in @(Get-SafeCim -ClassName "Win32_NetworkAdapterConfiguration" -Filter "IPEnabled=True")) {
+            $idxKey = To-Int64 (Get-PropValue $cfg "Index" -1) -1
+            if ($idxKey -ge 0) { $nicCfgs[$idxKey] = $cfg }
         }
 
-        $netList.Add([ordered]@{
-            Name      = $nName
-            Vendor    = $vendor
-            MAC       = $mac
-            IPv4      = $ipText
-            LinkSpeed = $spdStr
-        })
-    }
+        foreach ($nic in $nics) {
+            $nName = Clean-HardwareString ([string](Get-PropValue $nic "Name" "")) ""
+            if ([string]::IsNullOrWhiteSpace($nName)) { continue }
+            if ($nName -match '(?i)(Virtual|WAN Miniport|TAP-Windows|Hyper-V|VMware|Loopback|Bluetooth Device \(Personal Area\))') { continue }
 
-    return [ordered]@{
-        Devices         = $items.ToArray()
-        NetworkAdapters = $netList.ToArray()
+            $idxKey   = To-Int64 (Get-PropValue $nic "Index" -1) -1
+            $mac      = Clean-HardwareString ([string](Get-PropValue $nic "MACAddress" "N/A"))
+            $pnpId    = [string](Get-PropValue $nic "PNPDeviceID" "")
+            $rawMfg   = [string](Get-PropValue $nic "Manufacturer" "")
+            $vendor   = Resolve-UsbOrPciVendor -DeviceId $pnpId -RawManufacturer $rawMfg -DeviceName $nName
+            $spdBits  = To-Double (Get-PropValue $nic "Speed" 0) 0.0
+            $netConn  = To-Int64 (Get-PropValue $nic "NetConnectionStatus" 0) 0
+
+            $spdStr = U "Ng\u1EAFt k\u1EBFt n\u1ED1i"
+            if ($netConn -eq 2) {
+                if ($spdBits -ge 1000000000 -and $spdBits -lt 1000000000000) {
+                    $spdStr = U ("{0:N1} Gbps (\u0110ang k\u1EBFt n\u1ED1i)" -f ($spdBits / 1000000000.0))
+                } elseif ($spdBits -ge 1000000 -and $spdBits -lt 1000000000) {
+                    $spdStr = U ("{0:N0} Mbps (\u0110ang k\u1EBFt n\u1ED1i)" -f ($spdBits / 1000000.0))
+                } else {
+                    $spdStr = U "\u0110ang k\u1EBFt n\u1ED1i"
+                }
+            }
+
+            $ipText = U "Ch\u01B0a c\u1EA5p IP"
+            if ($nicCfgs.ContainsKey($idxKey)) {
+                $ips = @(Get-PropValue $nicCfgs[$idxKey] "IPAddress" @())
+                $ipv4 = @($ips | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' })
+                if ($ipv4.Count -gt 0) { $ipText = ($ipv4 -join ", ") }
+            }
+
+            $netList.Add([ordered]@{
+                Name      = $nName
+                Vendor    = $vendor
+                MAC       = $mac
+                IPv4      = $ipText
+                LinkSpeed = $spdStr
+            })
+        }
+
+        return [ordered]@{
+            Devices         = $items.ToArray()
+            NetworkAdapters = $netList.ToArray()
+        }
+    } finally {
+        $ErrorActionPreference = $oldEap
     }
 }
 
@@ -1996,7 +2268,7 @@ function Show-HardwareOverviewReport {
 # ---------------------------------------------------------------------------
 function Get-FileSignatureSummary {
     param([AllowNull()][string]$FilePath)
-    if ([string]::IsNullOrWhiteSpace($FilePath) -or (-not (Test-Path -LiteralPath $FilePath -PathType Leaf))) {
+    if ([string]::IsNullOrWhiteSpace($FilePath) -or (-not (Test-Path -LiteralPath $FilePath -PathType Leaf -ErrorAction SilentlyContinue))) {
         return [ordered]@{
             Exists    = $false
             Status    = "Missing"
@@ -2017,7 +2289,8 @@ function Get-FileSignatureSummary {
         }
     }
     try {
-        $sig = Get-AuthenticodeSignature -LiteralPath $FilePath -ErrorAction Stop
+        $sig = Get-AuthenticodeSignature -LiteralPath $FilePath -ErrorAction SilentlyContinue 2>$null
+        if ($null -eq $sig) { throw "SigNull" }
         $st  = [string]$sig.Status
         $subj = ""
         if ($null -ne $sig.SignerCertificate -and -not [string]::IsNullOrWhiteSpace($sig.SignerCertificate.Subject)) {
@@ -2079,7 +2352,7 @@ function Get-FileSignatureSummary {
 function Get-HostsBlockedDomains {
     if (-not $Script:IsWindowsOs) { return @() }
     $hostsPath = Join-Path $env:SystemRoot "System32\drivers\etc\hosts"
-    if (-not (Test-Path -LiteralPath $hostsPath)) { return @() }
+    if (-not (Test-Path -LiteralPath $hostsPath -ErrorAction SilentlyContinue)) { return @() }
     $entries = New-Object System.Collections.Generic.List[string]
     try {
         $lines = @(Get-Content -LiteralPath $hostsPath -ErrorAction Stop)
@@ -2138,11 +2411,11 @@ function Get-InstalledAppsSnapshot {
 
     foreach ($rp in $regPaths) {
         $items = @()
-        try { $items = @(Get-ItemProperty -Path $rp -ErrorAction SilentlyContinue) } catch { $items = @() }
+        try { $items = @(Get-ItemProperty -Path $rp -ErrorAction SilentlyContinue 2>$null) } catch { $items = @() }
         foreach ($it in $items) {
             $name = Clean-HardwareString ([string](Get-PropValue $it "DisplayName" "")) ""
             if ([string]::IsNullOrWhiteSpace($name)) { continue }
-            $sysComp = [int](Get-PropValue $it "SystemComponent" 0)
+            $sysComp = To-Int64 (Get-PropValue $it "SystemComponent" 0) 0
             if ($sysComp -eq 1) { continue }
             if ($name -match '^(KB\d{6,}|Security Update for|Update for Microsoft)') { continue }
 
@@ -2231,12 +2504,12 @@ function Audit-WindowsLicenseInfo {
         }
     }
 
-    $active = $slpList | Sort-Object { [int](Get-PropValue $_ "LicenseStatus" 0) -eq 1 } -Descending | Select-Object -First 1
+    $active = $slpList | Sort-Object { (To-Int64 (Get-PropValue $_ "LicenseStatus" 0) 0) -eq 1 } -Descending | Select-Object -First 1
     $pName  = Clean-HardwareString ([string](Get-PropValue $active "Name" "Windows"))
     $desc   = Clean-HardwareString ([string](Get-PropValue $active "Description" ""))
-    $lStat  = [int](Get-PropValue $active "LicenseStatus" 0)
+    $lStat  = [int](To-Int64 (Get-PropValue $active "LicenseStatus" 0) 0)
     $pKey   = Clean-HardwareString ([string](Get-PropValue $active "PartialProductKey" "N/A"))
-    $graceMin = [int64](Get-PropValue $active "GracePeriodRemaining" 0)
+    $graceMin = To-Int64 (Get-PropValue $active "GracePeriodRemaining" 0) 0
     $kmsHost  = Clean-HardwareString ([string](Get-PropValue $active "DiscoveredKeyManagementServiceMachineName" "")) ""
     if ([string]::IsNullOrWhiteSpace($kmsHost)) {
         $kmsHost = Clean-HardwareString ([string](Get-PropValue $active "KeyManagementServiceMachine" "")) ""
@@ -2348,9 +2621,9 @@ function Audit-OfficeLicenseInfo {
     foreach ($ol in $officeLic) {
         $nm   = Clean-HardwareString ([string](Get-PropValue $ol "Name" "Office"))
         $dsc  = Clean-HardwareString ([string](Get-PropValue $ol "Description" ""))
-        $st   = [int](Get-PropValue $ol "LicenseStatus" 0)
+        $st   = [int](To-Int64 (Get-PropValue $ol "LicenseStatus" 0) 0)
         $pk   = Clean-HardwareString ([string](Get-PropValue $ol "PartialProductKey" "N/A"))
-        $gr   = [int64](Get-PropValue $ol "GracePeriodRemaining" 0)
+        $gr   = To-Int64 (Get-PropValue $ol "GracePeriodRemaining" 0) 0
         $stLb = Resolve-SlmgrStatusText $st
 
         $note = ""
@@ -2646,29 +2919,35 @@ function Audit-SpecializedSoftware {
 }
 
 function Collect-LicenseAuditBundle {
-    param([AllowNull()][hashtable]$Mock = $null)
-    if ($null -ne $Mock -and $Mock.ContainsKey("Licenses")) { return $Mock["Licenses"] }
+    param([AllowNull()][System.Collections.IDictionary]$Mock = $null)
+    if ($null -ne $Mock -and $Mock.Contains("Licenses")) { return $Mock["Licenses"] }
 
-    $apps    = @(Get-InstalledAppsSnapshot)
-    $blocked = @(Get-HostsBlockedDomains)
-    $winLic  = Audit-WindowsLicenseInfo
-    $offLic  = Audit-OfficeLicenseInfo -InstalledApps $apps
-    $specLic = @(Audit-SpecializedSoftware -InstalledApps $apps -BlockedHosts $blocked)
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    try {
+        $apps    = @(Get-InstalledAppsSnapshot)
+        $blocked = @(Get-HostsBlockedDomains)
+        $winLic  = Audit-WindowsLicenseInfo
+        $offLic  = Audit-OfficeLicenseInfo -InstalledApps $apps
+        $specLic = @(Audit-SpecializedSoftware -InstalledApps $apps -BlockedHosts $blocked)
 
-    $signedCount   = @($apps | Where-Object { $_.SignatureStatus -eq "Valid" }).Count
-    $tamperedCount = @($apps | Where-Object { $_.IsTampered }).Count
-    $unsignedCount = @($apps | Where-Object { $_.SignatureStatus -eq "NotSigned" }).Count
+        $signedCount   = @($apps | Where-Object { $_.SignatureStatus -eq "Valid" }).Count
+        $tamperedCount = @($apps | Where-Object { $_.IsTampered }).Count
+        $unsignedCount = @($apps | Where-Object { $_.SignatureStatus -eq "NotSigned" }).Count
 
-    return [ordered]@{
-        WindowsLicense      = $winLic
-        OfficeLicense       = $offLic
-        SpecializedSoftware = $specLic
-        InstalledApps       = $apps
-        TotalAppsCount      = $apps.Count
-        SignedAppsCount     = $signedCount
-        UnsignedAppsCount   = $unsignedCount
-        TamperedAppsCount   = $tamperedCount
-        BlockedHosts        = $blocked
+        return [ordered]@{
+            WindowsLicense      = $winLic
+            OfficeLicense       = $offLic
+            SpecializedSoftware = $specLic
+            InstalledApps       = $apps
+            TotalAppsCount      = $apps.Count
+            SignedAppsCount     = $signedCount
+            UnsignedAppsCount   = $unsignedCount
+            TamperedAppsCount   = $tamperedCount
+            BlockedHosts        = $blocked
+        }
+    } finally {
+        $ErrorActionPreference = $oldEap
     }
 }
 
@@ -2723,12 +3002,12 @@ function Show-LicenseAuditReport {
 # ---------------------------------------------------------------------------
 function Get-SafeSha256 {
     param([string]$FilePath)
-    if ([string]::IsNullOrWhiteSpace($FilePath) -or (-not (Test-Path -LiteralPath $FilePath -PathType Leaf))) {
+    if ([string]::IsNullOrWhiteSpace($FilePath) -or (-not (Test-Path -LiteralPath $FilePath -PathType Leaf -ErrorAction SilentlyContinue))) {
         return "N/A"
     }
     try {
         if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) {
-            $h = Get-FileHash -LiteralPath $FilePath -Algorithm SHA256 -ErrorAction Stop
+            $h = Get-FileHash -LiteralPath $FilePath -Algorithm SHA256 -ErrorAction SilentlyContinue 2>$null
             if ($null -ne $h -and -not [string]::IsNullOrWhiteSpace($h.Hash)) {
                 return $h.Hash.ToUpperInvariant()
             }
@@ -2863,10 +3142,13 @@ function Invoke-SecurityAudit {
     param(
         [ValidateSet("Quick", "Deep", "CustomPath")][string]$ScanMode = "Quick",
         [string[]]$CustomScanRoots = @(),
-        [AllowNull()][hashtable]$Mock = $null
+        [AllowNull()][System.Collections.IDictionary]$Mock = $null
     )
-    if ($null -ne $Mock -and $Mock.ContainsKey("Security")) { return $Mock["Security"] }
+    if ($null -ne $Mock -and $Mock.Contains("Security")) { return $Mock["Security"] }
 
+    $oldAuditEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    try {
     $startTime = Get-Date
     $isAdmin   = Test-IsAdministrator
     if ($isAdmin -and (-not $Script:HasBackupPrivilege)) {
@@ -2887,44 +3169,48 @@ function Invoke-SecurityAudit {
     # LAYER 1: MICROSOFT DEFENDER STATUS, THREAT HISTORY & EXCLUSION HOLES
     # -----------------------------------------------------------------------
     if ($Script:IsWindowsOs) {
+        $oldDefEap = $ErrorActionPreference
+        $ErrorActionPreference = "SilentlyContinue"
         try {
             if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) {
-                $mp = Get-MpComputerStatus -ErrorAction Stop
-                $rt = [bool](Get-PropValue $mp "RealTimeProtectionEnabled" $false)
-                $av = [bool](Get-PropValue $mp "AntivirusEnabled" $false)
-                $tp = [bool](Get-PropValue $mp "IsTamperProtected" $false)
-                $age = [int64](Get-PropValue $mp "AntivirusSignatureAge" 0)
+                $mp = Get-MpComputerStatus -ErrorAction SilentlyContinue 2>$null
+                if ($null -ne $mp) {
+                    $rt = [bool](Get-PropValue $mp "RealTimeProtectionEnabled" $false)
+                    $av = [bool](Get-PropValue $mp "AntivirusEnabled" $false)
+                    $tp = [bool](Get-PropValue $mp "IsTamperProtected" $false)
+                    $age = To-Int64 (Get-PropValue $mp "AntivirusSignatureAge" 0) 0
 
-                $defenderSummary.RealtimeEnabled  = $rt
-                $defenderSummary.SignatureAgeDays = $age
+                    $defenderSummary.RealtimeEnabled  = $rt
+                    $defenderSummary.SignatureAgeDays = $age
 
-                $rtText = U "\u0110ANG T\u1EAET (NGUY HI\u1EC2M!)"
-                if ($rt) { $rtText = U "\u0110ANG B\u1EACT (B\u1EA3o v\u1EC7 th\u1EDDi gian th\u1EF1c)" }
-                $tpText = U "T\u1EAFt"
-                if ($tp) { $tpText = U "B\u1EADt" }
-                $ageText = U "$age ng\u00E0y"
-                if ($age -lt 0 -or $age -ge 36500) {
-                    $ageText = U "Ch\u01B0a c\u1EADp nh\u1EADt m\u1EABu m\u1EDBi"
-                }
+                    $rtText = U "\u0110ANG T\u1EAET (NGUY HI\u1EC2M!)"
+                    if ($rt) { $rtText = U "\u0110ANG B\u1EACT (B\u1EA3o v\u1EC7 th\u1EDDi gian th\u1EF1c)" }
+                    $tpText = U "T\u1EAFt"
+                    if ($tp) { $tpText = U "B\u1EADt" }
+                    $ageText = U "$age ng\u00E0y"
+                    if ($age -lt 0 -or $age -ge 36500) {
+                        $ageText = U "Ch\u01B0a c\u1EADp nh\u1EADt m\u1EABu m\u1EDBi"
+                    }
 
-                $defenderSummary.StatusText = U "Antivirus: $av | Real-Time: $rtText | Tamper Protection: $tpText | D\u1EEF li\u1EC7u m\u1EABu virus: $ageText"
-                if ($rt -and $av) { $defenderSummary.Tone = "Good" }
-                else {
-                    $defenderSummary.Tone = "Bad"
-                    $findings.Add((New-SecurityFinding `
-                        -Severity "CAO" `
-                        -Category (U "B\u1EA3o v\u1EC7 Th\u1EDDi gian th\u1EF1c Windows Defender b\u1ECB T\u1EAET") `
-                        -TargetPath "[Windows Defender Service / Policy]" `
-                        -Reason (U "Real-Time Protection \u0111ang b\u1ECB v\u00F4 hi\u1EC7u h\u00F3a \u2014 d\u1EA5u hi\u1EC7u th\u01B0\u1EDDng g\u1EB7p khi m\u00E1y b\u1ECB c\u00E0i ph\u1EA7n m\u1EC1m crack ho\u1EB7c b\u1ECB m\u00E3 \u0111\u1ED9c kh\u00F3a Antivirus.") `
-                        -CmdCleanup "powershell -Command `"Set-MpPreference -DisableRealtimeMonitoring `$false`"" `
-                        -PsCleanup "Set-MpPreference -DisableRealtimeMonitoring `$false; Start-Service WinDefend"))
+                    $defenderSummary.StatusText = U "Antivirus: $av | Real-Time: $rtText | Tamper Protection: $tpText | D\u1EEF li\u1EC7u m\u1EABu virus: $ageText"
+                    if ($rt -and $av) { $defenderSummary.Tone = "Good" }
+                    else {
+                        $defenderSummary.Tone = "Bad"
+                        $findings.Add((New-SecurityFinding `
+                            -Severity "CAO" `
+                            -Category (U "B\u1EA3o v\u1EC7 Th\u1EDDi gian th\u1EF1c Windows Defender b\u1ECB T\u1EAET") `
+                            -TargetPath "[Windows Defender Service / Policy]" `
+                            -Reason (U "Real-Time Protection \u0111ang b\u1ECB v\u00F4 hi\u1EC7u h\u00F3a \u2014 d\u1EA5u hi\u1EC7u th\u01B0\u1EDDng g\u1EB7p khi m\u00E1y b\u1ECB c\u00E0i ph\u1EA7n m\u1EC1m crack ho\u1EB7c b\u1ECB m\u00E3 \u0111\u1ED9c kh\u00F3a Antivirus.") `
+                            -CmdCleanup "powershell -Command `"Set-MpPreference -DisableRealtimeMonitoring `$false`"" `
+                            -PsCleanup "Set-MpPreference -DisableRealtimeMonitoring `$false; Start-Service WinDefend"))
+                    }
                 }
             }
 
             if (Get-Command Get-MpPreference -ErrorAction SilentlyContinue) {
-                $pref = Get-MpPreference -ErrorAction Stop
+                $pref = Get-MpPreference -ErrorAction SilentlyContinue 2>$null
                 $exPaths = @()
-                if ($null -ne $pref.ExclusionPath) {
+                if ($null -ne $pref -and $null -ne $pref.ExclusionPath) {
                     $exPaths = @($pref.ExclusionPath | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
                 }
                 $defenderSummary.ExclusionPaths = $exPaths
@@ -2947,7 +3233,7 @@ function Invoke-SecurityAudit {
             }
 
             if (Get-Command Get-MpThreatDetection -ErrorAction SilentlyContinue) {
-                $threats = @(Get-MpThreatDetection -ErrorAction SilentlyContinue)
+                $threats = @(Get-MpThreatDetection -ErrorAction SilentlyContinue 2>$null)
                 $defenderSummary.ActiveThreats = $threats.Count
                 foreach ($th in ($threats | Select-Object -First 15)) {
                     $resList = @($th.Resources)
@@ -2963,7 +3249,10 @@ function Invoke-SecurityAudit {
                         -PsCleanup "Start-MpScan -ScanType QuickScan; Remove-MpThreat"))
                 }
             }
-        } catch { }
+        } catch {
+        } finally {
+            $ErrorActionPreference = $oldDefEap
+        }
     }
 
     # -----------------------------------------------------------------------
@@ -2980,7 +3269,7 @@ function Invoke-SecurityAudit {
         foreach ($pr in $procs) {
             $pName = [string](Get-PropValue $pr "Name" "")
             $pPath = [string](Get-PropValue $pr "ExecutablePath" "")
-            $pPid  = [int](Get-PropValue $pr "ProcessId" 0)
+            $pPid  = [int](To-Int64 (Get-PropValue $pr "ProcessId" 0) 0)
             if ([string]::IsNullOrWhiteSpace($pPath)) { continue }
             $pLow  = $pPath.ToLowerInvariant()
 
@@ -3021,59 +3310,66 @@ function Invoke-SecurityAudit {
     # LAYER 3: AUTORUNS / STARTUP REGISTRY & SCHEDULED TASKS AUDIT
     # -----------------------------------------------------------------------
     if ($Script:IsWindowsOs) {
-        $runKeys = @(
-            "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
-            "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
-            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
-            "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
-            "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce"
-        )
-        foreach ($rk in $runKeys) {
-            if (-not (Test-Path -Path $rk)) { continue }
+        $oldL3Eap = $ErrorActionPreference
+        $ErrorActionPreference = "SilentlyContinue"
+        try {
+            $runKeys = @(
+                "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+                "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
+                "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+                "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+                "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce"
+            )
+            foreach ($rk in $runKeys) {
+                if (-not (Test-Path -Path $rk -ErrorAction SilentlyContinue)) { continue }
+                try {
+                    $item = Get-Item -Path $rk -ErrorAction SilentlyContinue 2>$null
+                    if ($null -eq $item) { continue }
+                    foreach ($valName in $item.GetValueNames()) {
+                        if ([string]::IsNullOrWhiteSpace($valName)) { continue }
+                        $cmdVal = [string]$item.GetValue($valName)
+                        if ($cmdVal -match '(?i)(powershell.*(?:-enc|-e\s+[A-Za-z0-9+/=]{20,}|frombase64string|downloadstring|iwr\s|irm\s)|mshta|wscript.*\.(?:vbs|js|jse)|cscript.*\.(?:vbs|js)|\\temp\\|\\users\\public\\|kmspico|autopico|kmsauto|xmrig)') {
+                            $escRk  = $rk -replace "'", "''"
+                            $escVal = $valName -replace "'", "''"
+                            $regCmdPath = ($rk -replace '^HKLM:', 'HKLM' -replace '^HKCU:', 'HKCU')
+                            $findings.Add((New-SecurityFinding `
+                                -Severity "CAO" `
+                                -Category (U "Kh\u00F3a Kh\u1EDFi \u0111\u1ED9ng Ng\u1EA7m \u0110\u00E1ng ng\u1EDD (Registry Autorun)") `
+                                -TargetPath "[$rk] $valName" `
+                                -Reason (U "Kh\u00F3a t\u1EF1 kh\u1EDFi \u0111\u1ED9ng c\u00F9ng Windows g\u1ECDi l\u1EC7nh m\u00E3 h\u00F3a/script ho\u1EB7c \u0111\u01B0\u1EDDng d\u1EABn t\u1EA1m \u0111\u00E1ng ng\u1EDD: $cmdVal") `
+                                -CmdCleanup "reg delete `"$regCmdPath`" /v `"$valName`" /f" `
+                                -PsCleanup "Remove-ItemProperty -Path '$escRk' -Name '$escVal' -Force"))
+                        }
+                    }
+                } catch { }
+            }
+
             try {
-                $item = Get-Item -Path $rk -ErrorAction Stop
-                foreach ($valName in $item.GetValueNames()) {
-                    if ([string]::IsNullOrWhiteSpace($valName)) { continue }
-                    $cmdVal = [string]$item.GetValue($valName)
-                    if ($cmdVal -match '(?i)(powershell.*(?:-enc|-e\s+[A-Za-z0-9+/=]{20,}|frombase64string|downloadstring|iwr\s|irm\s)|mshta|wscript.*\.(?:vbs|js|jse)|cscript.*\.(?:vbs|js)|\\temp\\|\\users\\public\\|kmspico|autopico|kmsauto|xmrig)') {
-                        $escRk  = $rk -replace "'", "''"
-                        $escVal = $valName -replace "'", "''"
-                        $regCmdPath = ($rk -replace '^HKLM:', 'HKLM' -replace '^HKCU:', 'HKCU')
-                        $findings.Add((New-SecurityFinding `
-                            -Severity "CAO" `
-                            -Category (U "Kh\u00F3a Kh\u1EDFi \u0111\u1ED9ng Ng\u1EA7m \u0110\u00E1ng ng\u1EDD (Registry Autorun)") `
-                            -TargetPath "[$rk] $valName" `
-                            -Reason (U "Kh\u00F3a t\u1EF1 kh\u1EDFi \u0111\u1ED9ng c\u00F9ng Windows g\u1ECDi l\u1EC7nh m\u00E3 h\u00F3a/script ho\u1EB7c \u0111\u01B0\u1EDDng d\u1EABn t\u1EA1m \u0111\u00E1ng ng\u1EDD: $cmdVal") `
-                            -CmdCleanup "reg delete `"$regCmdPath`" /v `"$valName`" /f" `
-                            -PsCleanup "Remove-ItemProperty -Path '$escRk' -Name '$escVal' -Force"))
+                if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
+                    $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue 2>$null | Where-Object { $_.TaskPath -notmatch '^\\Microsoft\\Windows\\' })
+                    foreach ($tk in $tasks) {
+                        $tName = "$($tk.TaskPath)$($tk.TaskName)"
+                        $actStr = ""
+                        foreach ($ac in @($tk.Actions)) {
+                            $actStr += " $([string](Get-PropValue $ac 'Execute' '')) $([string](Get-PropValue $ac 'Arguments' ''))"
+                        }
+                        if ($tName -match '(?i)(AutoPico|KMSPico|KMSAuto|R@1n|HEU_KMS|XMRig)' -or $actStr -match '(?i)(powershell.*-enc|mshta|\\appdata\\local\\temp\\|autopico|kmsauto|xmrig)') {
+                            $escTn = $tk.TaskName -replace "'", "''"
+                            $escTp = $tk.TaskPath -replace "'", "''"
+                            $findings.Add((New-SecurityFinding `
+                                -Severity "CAO" `
+                                -Category (U "T\u00E1c v\u1EE5 H\u1EB9n gi\u1EDD Ng\u1EA7m \u0110\u00E1ng ng\u1EDD (Scheduled Task)") `
+                                -TargetPath "[ScheduledTask] $tName" `
+                                -Reason (U "T\u00E1c v\u1EE5 ch\u1EA1y ng\u1EA7m \u0111\u1ECBnh k\u1EF3 \u0111\u00E1ng ng\u1EDD: $($actStr.Trim())") `
+                                -CmdCleanup "schtasks /Delete /TN `"$tName`" /F" `
+                                -PsCleanup "Unregister-ScheduledTask -TaskName '$escTn' -TaskPath '$escTp' -Confirm:`$false"))
+                        }
                     }
                 }
             } catch { }
+        } finally {
+            $ErrorActionPreference = $oldL3Eap
         }
-
-        try {
-            if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
-                $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notmatch '^\\Microsoft\\Windows\\' })
-                foreach ($tk in $tasks) {
-                    $tName = "$($tk.TaskPath)$($tk.TaskName)"
-                    $actStr = ""
-                    foreach ($ac in @($tk.Actions)) {
-                        $actStr += " $([string](Get-PropValue $ac 'Execute' '')) $([string](Get-PropValue $ac 'Arguments' ''))"
-                    }
-                    if ($tName -match '(?i)(AutoPico|KMSPico|KMSAuto|R@1n|HEU_KMS|XMRig)' -or $actStr -match '(?i)(powershell.*-enc|mshta|\\appdata\\local\\temp\\|autopico|kmsauto|xmrig)') {
-                        $escTn = $tk.TaskName -replace "'", "''"
-                        $escTp = $tk.TaskPath -replace "'", "''"
-                        $findings.Add((New-SecurityFinding `
-                            -Severity "CAO" `
-                            -Category (U "T\u00E1c v\u1EE5 H\u1EB9n gi\u1EDD Ng\u1EA7m \u0110\u00E1ng ng\u1EDD (Scheduled Task)") `
-                            -TargetPath "[ScheduledTask] $tName" `
-                            -Reason (U "T\u00E1c v\u1EE5 ch\u1EA1y ng\u1EA7m \u0111\u1ECBnh k\u1EF3 \u0111\u00E1ng ng\u1EDD: $($actStr.Trim())") `
-                            -CmdCleanup "schtasks /Delete /TN `"$tName`" /F" `
-                            -PsCleanup "Unregister-ScheduledTask -TaskName '$escTn' -TaskPath '$escTp' -Confirm:`$false"))
-                    }
-                }
-            }
-        } catch { }
     }
 
     # -----------------------------------------------------------------------
@@ -3231,12 +3527,15 @@ function Invoke-SecurityAudit {
         MediumRiskCount = $medCount
         WarningCount    = $warnCount
     }
+    } finally {
+        $ErrorActionPreference = $oldAuditEap
+    }
 }
 
 function Save-SecurityCleanupGuide {
     param([Parameter(Mandatory = $true)]$SecurityResult)
     $desk = [Environment]::GetFolderPath("Desktop")
-    if ([string]::IsNullOrWhiteSpace($desk) -or (-not (Test-Path -LiteralPath $desk))) {
+    if ([string]::IsNullOrWhiteSpace($desk) -or (-not (Test-Path -LiteralPath $desk -ErrorAction SilentlyContinue))) {
         $desk = (Get-Location).Path
     }
     $stamp   = (Get-Date).ToString("yyyyMMdd_HHmmss")
@@ -3356,7 +3655,7 @@ function Show-SecurityAuditReport {
                     $selNum = [int]$ansTrim
                     if ($selNum -ge 1 -and $selNum -le $sec.Findings.Count) {
                         $targetF = $sec.Findings[$selNum - 1]
-                        if (-not [string]::IsNullOrWhiteSpace($targetF.TargetPath) -and (Test-Path -LiteralPath $targetF.TargetPath)) {
+                        if (-not [string]::IsNullOrWhiteSpace($targetF.TargetPath) -and ($targetF.TargetPath -notmatch '^\[') -and (Test-Path -LiteralPath $targetF.TargetPath -ErrorAction SilentlyContinue)) {
                             Start-Process -FilePath "explorer.exe" -ArgumentList "/select,`"$($targetF.TargetPath)`""
                             Write-Host (U "  [+] \u0110\u00E3 m\u1EDF Windows Explorer tr\u1ECF t\u1EDBi: $($targetF.TargetPath)") -ForegroundColor Green
                         } else {
@@ -3558,7 +3857,7 @@ function Write-ZipEntryUtf8 {
 }
 
 function Ensure-FullAuditCacheForReport {
-    param([AllowNull()][hashtable]$Mock = $null)
+    param([AllowNull()][System.Collections.IDictionary]$Mock = $null)
     if ($null -eq $Script:AuditCache.CollectedAt) {
         $Script:AuditCache.CollectedAt = Get-Date
     }
@@ -3593,7 +3892,7 @@ function Ensure-FullAuditCacheForReport {
 function Export-AuditWordDocx {
     param(
         [string]$TargetFilePath = "",
-        [AllowNull()][hashtable]$Mock = $null,
+        [AllowNull()][System.Collections.IDictionary]$Mock = $null,
         [switch]$AutoOpen
     )
 
@@ -3612,7 +3911,7 @@ function Export-AuditWordDocx {
     if ([string]::IsNullOrWhiteSpace($TargetFilePath)) {
         $outDir = ""
         try { $outDir = [Environment]::GetFolderPath("Desktop") } catch { $outDir = "" }
-        if ([string]::IsNullOrWhiteSpace($outDir) -or (-not (Test-Path -LiteralPath $outDir))) {
+        if ([string]::IsNullOrWhiteSpace($outDir) -or (-not (Test-Path -LiteralPath $outDir -ErrorAction SilentlyContinue))) {
             $outDir = (Get-Location).Path
         }
         $safeComp = ($sys.ComputerName -replace '[^A-Za-z0-9_\-]', '_')
@@ -3621,11 +3920,15 @@ function Export-AuditWordDocx {
     }
 
     $parentDir = Split-Path -Parent $TargetFilePath
-    if (-not [string]::IsNullOrWhiteSpace($parentDir) -and (-not (Test-Path -LiteralPath $parentDir))) {
-        New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+    if (-not [string]::IsNullOrWhiteSpace($parentDir) -and (-not (Test-Path -LiteralPath $parentDir -ErrorAction SilentlyContinue))) {
+        New-Item -ItemType Directory -Path $parentDir -Force -ErrorAction SilentlyContinue | Out-Null
     }
-    if (Test-Path -LiteralPath $TargetFilePath) {
-        Remove-Item -LiteralPath $TargetFilePath -Force
+    if (Test-Path -LiteralPath $TargetFilePath -ErrorAction SilentlyContinue) {
+        try {
+            Remove-Item -LiteralPath $TargetFilePath -Force -ErrorAction Stop
+        } catch {
+            $TargetFilePath = ($TargetFilePath -replace '\.docx$', '') + "_" + (Get-Date).ToString("HHmmss") + ".docx"
+        }
     }
 
     try {
@@ -3642,7 +3945,7 @@ function Export-AuditWordDocx {
     [void]$body.Append((New-WordParagraphXml -Text $Script:CopyrightText -Align "center" -Italic $true -Bold $true -FontSizeHalfPt 19 -ColorHex "0369A1" -SpaceBefore 20 -SpaceAfter 120))
 
     $reportTime = (Get-Date).ToString("dd/MM/yyyy HH:mm:ss")
-    [void]$body.Append((New-WordParagraphXml -Text (U "Th\u1EDDi \u0111i\u1EC3m ki\u1EC3m tra: $reportTime  |  T\u00EAn m\u00E1y: $($sys.ComputerName)  |  C\u00F4ng c\u1EE5: RINPC-AUDIT v$($Script:ToolVersion) (Chu\u1EA9n CLAUDE.md)") -Align "center" -FontSizeHalfPt 18 -ColorHex "475569" -SpaceBefore 0 -SpaceAfter 160))
+    [void]$body.Append((New-WordParagraphXml -Text (U "Th\u1EDDi \u0111i\u1EC3m ki\u1EC3m tra: $reportTime  |  T\u00EAn m\u00E1y: $($sys.ComputerName)") -Align "center" -FontSizeHalfPt 18 -ColorHex "475569" -SpaceBefore 0 -SpaceAfter 160))
 
     # EXECUTIVE SUMMARY TABLE
     [void]$body.Append((New-WordSectionHeadingXml (U "T\u00D3M T\u1EAET K\u1EBET QU\u1EA2 NGHI\u1EC6M THU T\u1ED4NG QUAN")))
@@ -3945,7 +4248,7 @@ function Export-AuditWordDocx {
     $appXml = @"
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">
-  <Application>RinPC-Audit v$($Script:ToolVersion)</Application>
+  <Application>Microsoft Office Word</Application>
   <Company>$escapedCreator</Company>
 </Properties>
 "@
@@ -4058,9 +4361,9 @@ $($body.ToString())
 
     $Script:AuditCache.LastWordPath = $TargetFilePath
     Write-Host ""
-    Write-Host (U "  [\u2714] \u0110\u00C3 XU\u1EA4T BI\u00CAN B\u1EA2N NGHI\u1EC6M THU MICROSOFT WORD (.DOCX) TH\u00C0NH C\u00D4NG!") -ForegroundColor Green
-    Write-Host (U "      \u0110\u01B0\u1EDDng d\u1EABn File Word: $TargetFilePath") -ForegroundColor Cyan
-    Write-Host (U "      B\u1EA3n quy\u1EC1n nh\u00FAng   : $($Script:CopyrightText)") -ForegroundColor Yellow
+    Write-Host (U "  [OK] \u0110\u00C3 XU\u1EA4T BI\u00CAN B\u1EA2N NGHI\u1EC6M THU MICROSOFT WORD (.DOCX) TH\u00C0NH C\u00D4NG!") -ForegroundColor Green
+    Write-Host (U "       \u0110\u01B0\u1EDDng d\u1EABn File Word: $TargetFilePath") -ForegroundColor Cyan
+    Write-Host (U "       B\u1EA3n quy\u1EC1n nh\u00FAng    : $($Script:CopyrightText)") -ForegroundColor Yellow
 
     if ($AutoOpen -and $Script:IsWindowsOs -and (Test-Path -LiteralPath $TargetFilePath)) {
         try {
@@ -4077,8 +4380,8 @@ $($body.ToString())
 # 11. AUTOMATED SELF-TEST SUITE (-SELFTEST FOR CI & CROSS-PLATFORM VERIFY)
 # ---------------------------------------------------------------------------
 function Invoke-RinPcSelfTest {
-    Write-SectionHeader -Title "RINPC-AUDIT AUTOMATED SELF-TEST SUITE (--selftest)" `
-        -Subtitle "Verifying Unicode, Copyright Lock, Hardware Decoders, Security Sandbox & Word (.docx) OpenXML"
+    Write-SectionHeader -Title "AUTOMATED SELF-TEST SUITE (--selftest)" `
+        -Subtitle "Verifying Unicode, Consolas Glyph Safety, PS 5.1 IDictionary, Hardware Decoders, Security & Word (.docx)"
 
     $Script:SelfTestPassed = 0
     $Script:SelfTestFailed = 0
@@ -4104,26 +4407,31 @@ function Invoke-RinPcSelfTest {
     $vKing    = Resolve-RamVendor -RawVendor "" -PartNumber "KF432C16BB/16"
     Assert-Test "2. JEDEC RAM vendor & PartNumber decoder" ($vHynix -eq "SK Hynix" -and $vSamsung -eq "Samsung" -and $vKing -eq "Kingston") "Got: $vHynix | $vSamsung | $vKing"
 
-    # Test 3: 64-bit GPU VRAM Decoder (>4GB anti-overflow for Int64, byte[8] REG_BINARY, and negative signed 32-bit REG_DWORD)
+    # Test 3: 64-bit GPU VRAM Decoder & To-Int64 uint32::MaxValue (4294967295) overflow immunity
     $twelveGB  = [int64]12884901888
     $twoGB     = [int64]2147483648
     $byteArr   = [BitConverter]::GetBytes($twelveGB)
     $parsed64  = Convert-RegistryVramBytes -RawValue $twelveGB
     $parsedBin = Convert-RegistryVramBytes -RawValue $byteArr
     $parsedNeg = Convert-RegistryVramBytes -RawValue ([int]-2147483648)
-    Assert-Test "3. 64-bit GPU VRAM (>4GB 12GB RTX & signed 2GB REG_DWORD)" ($parsed64 -eq $twelveGB -and $parsedBin -eq $twelveGB -and $parsedNeg -eq $twoGB) "Got: $parsed64 / $parsedBin / $parsedNeg"
+    $u32Max    = To-Int64 ([uint32]4294967295) -1
+    Assert-Test "3. 64-bit GPU VRAM (>4GB 12GB RTX, signed 2GB) & To-Int64 uint32::MaxValue" ($parsed64 -eq $twelveGB -and $parsedBin -eq $twelveGB -and $parsedNeg -eq $twoGB -and $u32Max -eq 4294967295) "Got: $parsed64 / $parsedBin / $parsedNeg / $u32Max"
 
-    # Test 4: Mainboard LGA1700 / B760 & AM5 / B650 & Laptop BGA Upgrade Compatibility
+    # Test 4: Mainboard LGA1700 / B760 & AM5 / B650 & Laptop BGA + PS 5.1 OrderedDictionary->IDictionary binding
     $lga1700 = Resolve-PlatformCompatibility -BoardProduct "PRIME B760M-A D4" -BoardVendor "ASUS" -CpuName "13th Gen Intel Core i5-13400" -CpuSocketRaw "LGA1700" -IsLaptop $false -RamSlots 4 -DetectedRamType "DDR4" -BiosMaxRamGB 128
     $am5     = Resolve-PlatformCompatibility -BoardProduct "MAG B650 TOMAHAWK WIFI" -BoardVendor "MSI" -CpuName "AMD Ryzen 7 7800X3D" -CpuSocketRaw "AM5" -IsLaptop $false -RamSlots 4 -DetectedRamType "DDR5" -BiosMaxRamGB 192
     $bgaLap  = Resolve-PlatformCompatibility -BoardProduct "82R9" -BoardVendor "LENOVO" -CpuName "12th Gen Intel Core i5-1235U" -CpuSocketRaw "U3E1" -IsLaptop $true -RamSlots 2 -DetectedRamType "DDR4" -BiosMaxRamGB 32
-    Assert-Test "4. Mainboard CPU generation & RAM Min/Max compatibility DB" (
+    $ordSys  = Collect-SystemAndOsInfo
+    $ordCpu  = Collect-CpuInfo
+    $rbBind  = Collect-RamAndBoardInfo -SystemInfo $ordSys -CpuInfo $ordCpu
+    Assert-Test "4. Mainboard compatibility DB & PS 5.1 OrderedDictionary->IDictionary live binding" (
         ($lga1700.StandardSocket -match 'LGA1700') -and
         ($lga1700.SupportedCpus -match '12.*13.*14') -and
         ($am5.StandardSocket -match 'AM5') -and
         ($am5.RamTypeSupported -eq 'DDR5') -and
-        ($bgaLap.IsBgaPlatform -eq $true)
-    ) "Platform mismatch"
+        ($bgaLap.IsBgaPlatform -eq $true) -and
+        ($null -ne $rbBind.Board)
+    ) "Platform or IDictionary binding mismatch"
 
     # Test 5: CPU Max Turbo Boost Lookup (exceeding base clock)
     $turbo12400 = Resolve-CpuMaxTurboGHz -CpuName "12th Gen Intel(R) Core(TM) i5-12400" -MaxClockMHz 2500
@@ -4161,8 +4469,8 @@ function Invoke-RinPcSelfTest {
         Assert-Test "8. Security scanner is 100% non-destructive (0 silent deletions)" $allPreserved "Files were unexpectedly deleted!"
         Assert-Test "9. Security findings include Explorer file link & CMD/PS cleanup commands" $hasCleanupCmds "Missing cleanup guidance"
 
-        # Test 8: Console TUI Table Renderer Smoke Test & Word (.docx) OpenXML Generation
-        $mockBundle = @{
+        # Test 8: Console TUI Table Renderer Smoke Test & Word (.docx) OpenXML Generation (using OrderedDictionary mock!)
+        $mockBundle = [ordered]@{
             System = [ordered]@{
                 ComputerName = "PC-NGHIEMTHU-01"; Manufacturer = "Dell Inc."; Model = "OptiPlex 7010 Tower"
                 SystemFamily = "OptiPlex"; SystemSKU = "OPT-7010-VN"; SerialNumber = "9XYZ123"
@@ -4306,6 +4614,11 @@ function Invoke-RinPcSelfTest {
             $ftrXmlStr = $srFtr.ReadToEnd()
             $srFtr.Dispose(); $ftrStream.Dispose()
 
+            $appStream = $zf.GetEntry("docProps/app.xml").Open()
+            $srApp     = New-Object System.IO.StreamReader($appStream, [System.Text.Encoding]::UTF8)
+            $appXmlStr = $srApp.ReadToEnd()
+            $srApp.Dispose(); $appStream.Dispose()
+
             $xmlDoc = New-Object System.Xml.XmlDocument
             $xmlDoc.LoadXml($docXmlStr)
             $xmlFtr = New-Object System.Xml.XmlDocument
@@ -4314,7 +4627,17 @@ function Invoke-RinPcSelfTest {
             $hasCopyInFooter = $ftrXmlStr.Contains($expectedCopy)
             $hasGpu12Gb      = $docXmlStr.Contains("NVIDIA GeForce RTX 3060") -and $docXmlStr.Contains("12.00 GB")
             $noRawUnicodeEsc = ($docXmlStr -notmatch '\\u[0-9A-Fa-f]{4}') -and ($ftrXmlStr -notmatch '\\u[0-9A-Fa-f]{4}')
-            Assert-Test "12. Word (.docx) XML is 100% well-formed, embeds Copyright + 12GB GPU & 0 raw \uXXXX leaks" ($hasCopyInFooter -and $hasGpu12Gb -and $noRawUnicodeEsc) "XML content/escape check failed"
+            $noDisciplineTag = ($docXmlStr -notmatch '(?i)(DISCIPLINE|RINPC-AUDIT|CLAUDE\.md)') -and ($appXmlStr -notmatch '(?i)RinPC-Audit')
+            Assert-Test "12. Word (.docx) XML valid, embeds Copyright + 12GB GPU, 0 raw \uXXXX & 0 DISCIPLINE/RINPC-AUDIT tags" ($hasCopyInFooter -and $hasGpu12Gb -and $noRawUnicodeEsc -and $noDisciplineTag) "XML content check failed"
+
+            Enable-Win32ConsoleUtf8AndFont -CompileOnly
+            $win32Type = ("RinWin32Console" -as [type])
+            $fontStructType = ("RinWin32Console+CONSOLE_FONT_INFOEX" -as [type])
+            $fontStructSize = 0
+            if ($null -ne $fontStructType) {
+                $fontStructSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type]$fontStructType)
+            }
+            Assert-Test "13. Win32 CONSOLE_FONT_INFOEX C# P/Invoke compiles cleanly & struct size == 84 bytes" (($null -ne $win32Type) -and ($fontStructSize -eq 84)) "StructSize=$fontStructSize"
         } finally {
             $zf.Dispose()
         }
@@ -4329,7 +4652,7 @@ function Invoke-RinPcSelfTest {
     }
 
     Write-Host ""
-    if ($Script:SelfTestFailed -eq 0 -and $Script:SelfTestPassed -ge 12) {
+    if ($Script:SelfTestFailed -eq 0 -and $Script:SelfTestPassed -ge 13) {
         Write-Host "  ==> ALL SELF-TESTS PASSED ($($Script:SelfTestPassed)/$($Script:SelfTestPassed)) - 0 ERRORS!" -ForegroundColor Green
         return 0
     } else {
@@ -4386,7 +4709,7 @@ function Invoke-SelectedOption {
         }
         "A" {
             if (Test-IsAdministrator) {
-                Write-Host (U "  [\u2714] Phi\u00EAn hi\u1EC7n t\u1EA1i \u0110\u00C3 \u1EDE QUY\u1EC0N ADMINISTRATOR CAO NH\u1EA4T!") -ForegroundColor Green
+                Write-Host (U "  [OK] Phi\u00EAn hi\u1EC7n t\u1EA1i \u0110\u00C3 \u1EDE QUY\u1EC0N ADMINISTRATOR CAO NH\u1EA4T!") -ForegroundColor Green
             } else {
                 $ok = Request-AdminElevation -ResumeMode "Interactive"
                 if ($ok) { return "EXIT_AFTER_ELEVATE" }
@@ -4403,8 +4726,18 @@ function Invoke-SelectedOption {
     return "CONTINUE"
 }
 
+function Clear-ConsoleIfInteractive {
+    try {
+        if ([Environment]::UserInteractive -and (-not [Console]::IsInputRedirected) -and (-not [Console]::IsOutputRedirected)) {
+            Clear-Host
+        }
+    } catch {
+    }
+}
+
 function Start-InteractiveMenu {
     while ($true) {
+        Clear-ConsoleIfInteractive
         Show-AppBanner
         Write-Host ""
         Write-Host (U "  CH\u1ECCN CH\u1EBE \u0110\u1ED8 KI\u1EC2M TRA & NGHI\u1EC6M THU M\u00C1Y T\u00CDNH:") -ForegroundColor Cyan
@@ -4418,13 +4751,18 @@ function Start-InteractiveMenu {
         Write-Host (U "   [7] CH\u1EA0Y T\u1EA4T C\u1EA2 T\u1ED4NG H\u1EE2P A-Z (Ph\u1EA7n c\u1EE9ng [1] + B\u1EA3n quy\u1EC1n [4] + Qu\u00E9t B\u1EA3o m\u1EADt [5])") -ForegroundColor Green
         Write-Host (U "   [8] Xu\u1EA5t Bi\u00EAn b\u1EA3n Nghi\u1EC7m thu Ho\u00E0n ch\u1EC9nh ra File Microsoft Word (.DOCX \u2014 Xem & In nghi\u1EC7m thu ngay)") -ForegroundColor Cyan
         Write-Host (U "  \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500") -ForegroundColor DarkGray
-        if (-not (Test-IsAdministrator) -and $Script:IsWindowsOs) {
+        $isAdminNow = Test-IsAdministrator
+        if ((-not $isAdminNow) -and $Script:IsWindowsOs) {
             Write-Host (U "   [A] N\u00E2ng l\u00EAn Quy\u1EC1n h\u1EA1n Cao nh\u1EA5t (Run as Administrator + SeBackupPrivilege)") -ForegroundColor Magenta
         }
         Write-Host (U "   [0] Tho\u00E1t ch\u01B0\u01A1ng tr\u00ECnh") -ForegroundColor Gray
         Write-Host ""
 
-        $pick = Read-Host (U "  Nh\u1EADp s\u1ED1 t\u00F9y ch\u1ECDn (0-8 ho\u1EB7c A)")
+        $promptText = U "  Nh\u1EADp s\u1ED1 t\u00F9y ch\u1ECDn (0-8)"
+        if ((-not $isAdminNow) -and $Script:IsWindowsOs) {
+            $promptText = U "  Nh\u1EADp s\u1ED1 t\u00F9y ch\u1ECDn (0-8 ho\u1EB7c A)"
+        }
+        $pick = Read-Host $promptText
         if ([string]::IsNullOrWhiteSpace($pick)) { continue }
         $pickTrim = $pick.Trim()
         if ($pickTrim -in @("0", "Q", "q", "exit", "quit")) {
@@ -4444,6 +4782,7 @@ function Start-InteractiveMenu {
             $expNow = Read-Host (U "  B\u1EA1n c\u00F3 mu\u1ED1n xu\u1EA5t ngay k\u1EBFt qu\u1EA3 ra Bi\u00EAn b\u1EA3n Microsoft Word (.docx) kh\u00F4ng? (Y = Xu\u1EA5t Word / Enter = Quay l\u1EA1i Menu)")
             if ($expNow -match '^[Yy]') {
                 [void](Export-AuditWordDocx -TargetFilePath $OutputPath -AutoOpen)
+                [void](Read-Host (U "  Nh\u1EA5n ph\u00EDm Enter \u0111\u1EC3 quay l\u1EA1i Menu ch\u00EDnh"))
             }
         } else {
             [void](Read-Host (U "  Nh\u1EA5n ph\u00EDm Enter \u0111\u1EC3 quay l\u1EA1i Menu ch\u00EDnh"))

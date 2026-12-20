@@ -108,6 +108,16 @@ def check_ascii_and_crlf(errors: list[str]) -> list[Path]:
             fail(f"{rel}: uses PS 7-only Join-String cmdlet (breaks Windows PS 5.1)", errors)
         if "??" in txt:
             fail(f"{rel}: uses PS 7-only null-coalescing operator ?? (breaks Windows PS 5.1)", errors)
+        if re.search(r"\[hashtable\]\s*\$", txt, flags=re.IGNORECASE):
+            fail(f"{rel}: uses [hashtable] parameter type instead of [System.Collections.IDictionary] (breaks PS 5.1 OrderedDictionary binding)", errors)
+        if re.search(r"\[(?:int|int32|int64|uint32|uint64)\]\s*\(\s*Get-PropValue\b", txt, flags=re.IGNORECASE):
+            fail(f"{rel}: uses raw numeric cast around Get-PropValue instead of To-Int64 (risks uint32 overflow or string cast error)", errors)
+        if re.search(r"Get-ChildItem[^\r\n]*4d36e968-e325-11ce-bfc1-08002be10318", txt, flags=re.IGNORECASE):
+            fail(f"{rel}: uses Get-ChildItem on GPU Class Registry key (causes SecurityException on SYSTEM Properties subkey in PS 5.1)", errors)
+        for bad_esc in (r"\u2501", r"\u25c6", r"\u2714"):
+            if bad_esc in txt.lower():
+                fail(f"{rel}: contains non-Consolas Unicode glyph {bad_esc} (causes missing-glyph box in conhost.exe)", errors)
+        ok(f"{rel}: passed PS 5.1 IDictionary, To-Int64, Registry & Consolas glyph locks")
 
     for p in bat_files:
         rel = p.relative_to(REPO_ROOT)
@@ -195,14 +205,23 @@ Write-Host "AST_CLEAN_OK"
     print(st.stdout.strip())
     if st.stderr.strip():
         print("[STDERR]", st.stderr.strip())
-    if st.returncode != 0 or "ALL SELF-TESTS PASSED (12/12)" not in st.stdout or st.stderr.strip():
-        fail(f"RinPC-Audit.ps1 -SelfTest did not pass 12/12 cleanly (exit={st.returncode})", errors)
+    if st.returncode != 0 or "ALL SELF-TESTS PASSED (13/13)" not in st.stdout or st.stderr.strip():
+        fail(f"RinPC-Audit.ps1 -SelfTest did not pass 13/13 cleanly (exit={st.returncode})", errors)
         return
-    ok("RinPC-Audit.ps1 -SelfTest: 12/12 (100%) PASSED with 0 stderr")
+    ok("RinPC-Audit.ps1 -SelfTest: 13/13 (100%) PASSED with 0 stderr")
+
+    ui = subprocess.run([pwsh, "-NoProfile", "-File", str(main_ps1)], input="0\n", capture_output=True, text=True)
+    if ui.returncode != 0 or ui.stderr.strip():
+        fail(f"Interactive menu smoke test failed or leaked stderr: {ui.stderr}", errors)
+        return
+    if re.search(r"(?i)(DISCIPLINE|RINPC-AUDIT)", ui.stdout):
+        fail("Interactive menu output still contains DISCIPLINE or RINPC-AUDIT!", errors)
+        return
+    ok("Interactive Menu & Mode [1] UI check: 0 stderr, 0 DISCIPLINE / RINPC-AUDIT strings")
 
 
 def main() -> int:
-    print("=== RINPC-AUDIT REGRESSION-LOCK & SCRIPT SAFETY VERIFICATION ===")
+    print("=== AUTOMATED REGRESSION-LOCK & SCRIPT SAFETY VERIFICATION ===")
     errors: list[str] = []
     normalize_bat_crlf()
     check_claude_md(errors)

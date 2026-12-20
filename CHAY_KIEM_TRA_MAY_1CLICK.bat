@@ -4,7 +4,7 @@ chcp 65001 >nul 2>&1
 set "RINPC_BAT=%~f0"
 pushd "%~dp0"
 
-title RinPC-Audit - Kiem tra Nghiem thu, Ban quyen va Bao mat May tinh
+title He thong Kiem tra, Nghiem thu, Ban quyen va Bao mat May tinh
 
 if exist "RinPC-Audit.ps1" goto :CHECK_ADMIN
 echo [LOI] Khong tim thay tep RinPC-Audit.ps1 trong cung thu muc!

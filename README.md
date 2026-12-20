@@ -1,14 +1,13 @@
-# RINPC-AUDIT — Công Cụ Kiểm Tra, Nghiệm Thu Cấu Hình, Bản Quyền & Bảo Mật Máy Tính Toàn Diện
+# Hệ Thống Kiểm Tra, Nghiệm Thu Cấu Hình, Bản Quyền & Bảo Mật Máy Tính Toàn Diện
 
 > **Bản quyền:** `Copyright © - Tiến Phạm - BQLDA ĐTXD Công trình Nông Nghiệp TP Đồng Nai`  
-> **Chuẩn kỹ thuật:** `CLAUDE.md` (Kế thừa kỷ luật kỹ thuật từ hệ sinh thái `RinKey`)  
-> **Tương thích:** Windows 10 / Windows 11 / Windows Server (Windows PowerShell 5.1 mặc định & PowerShell 7+)
+> **Tương thích:** Windows 10 / Windows 11 / Windows Server (CMD, Windows PowerShell 5.1 mặc định & PowerShell 7+, hỗ trợ tiếng Việt đầy đủ cả khi chạy quyền Administrator)
 
 ---
 
 ## 1. Chạy Trực Tiếp Bằng 1 Lệnh Ngắn Gọn Duy Nhất *(Máy Có Internet)*
 
-Chỉ cần chạy **1 lệnh duy nhất** dưới đây, công cụ sẽ tự động mở **Menu đầy đủ các chức năng `[1]` → `[8]`** để lựa chọn thao tác cần dùng:
+Chỉ cần chạy **1 lệnh duy nhất** dưới đây, công cụ sẽ tự động cấu hình font tiếng Việt chuẩn và mở **Menu đầy đủ các chức năng `[1]` → `[8]`** để lựa chọn thao tác cần dùng:
 
 * **Trong PowerShell** *(khuyên mở `Run as Administrator`)*:
   ```powershell
@@ -24,8 +23,8 @@ Chỉ cần chạy **1 lệnh duy nhất** dưới đây, công cụ sẽ tự �
 
 ## 2. Tải Bộ Công Cụ Về Máy / USB Đi Nghiệm Thu Offline
 
-1. Tải trọn bộ ZIP tại: https://github.com/RinPT95/RinPC-Audit/archive/refs/tags/v1.0.0.zip (hoặc tải 2 tệp [`RinPC-Audit.ps1`](RinPC-Audit.ps1) và [`CHAY_KIEM_TRA_MAY_1CLICK.bat`](CHAY_KIEM_TRA_MAY_1CLICK.bat)).
-2. Nhấp đúp **`CHAY_KIEM_TRA_MAY_1CLICK.bat`** — Công cụ tự động xin quyền **Administrator cao nhất**, bật chuẩn tiếng Việt UTF-8 và mở Menu chọn chức năng `[1]..[8]`.
+1. Tải trọn bộ ZIP mới nhất tại: https://github.com/RinPT95/RinPC-Audit/archive/refs/heads/main.zip (hoặc tải 2 tệp [`RinPC-Audit.ps1`](RinPC-Audit.ps1) và [`CHAY_KIEM_TRA_MAY_1CLICK.bat`](CHAY_KIEM_TRA_MAY_1CLICK.bat)).
+2. Nhấp đúp **`CHAY_KIEM_TRA_MAY_1CLICK.bat`** — Công cụ tự động xin quyền **Administrator cao nhất**, bật chuẩn font tiếng Việt UTF-8 và mở Menu chọn chức năng `[1]..[8]`.
 
 ---
 
