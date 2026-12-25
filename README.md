@@ -7,7 +7,7 @@
 
 ## 1. Chạy Trực Tiếp Bằng 1 Lệnh Ngắn Gọn Duy Nhất *(Máy Có Internet)*
 
-Chỉ cần chạy **1 lệnh duy nhất** dưới đây, công cụ sẽ tự động cấu hình font tiếng Việt chuẩn và mở **Menu đầy đủ các chức năng `[1]` → `[8]`** để lựa chọn thao tác cần dùng:
+Chỉ cần chạy **1 lệnh duy nhất** dưới đây, công cụ sẽ tự động cấu hình font tiếng Việt chuẩn và mở **Menu đầy đủ các chức năng `[1]` → `[9]`** để lựa chọn thao tác cần dùng:
 
 * **Trong PowerShell** *(khuyên mở `Run as Administrator`)*:
   ```powershell
@@ -24,11 +24,11 @@ Chỉ cần chạy **1 lệnh duy nhất** dưới đây, công cụ sẽ tự �
 ## 2. Tải Bộ Công Cụ Về Máy / USB Đi Nghiệm Thu Offline
 
 1. Tải trọn bộ ZIP mới nhất tại: https://github.com/RinPT95/RinPC-Audit/archive/refs/heads/main.zip (hoặc tải 2 tệp [`RinPC-Audit.ps1`](RinPC-Audit.ps1) và [`CHAY_KIEM_TRA_MAY_1CLICK.bat`](CHAY_KIEM_TRA_MAY_1CLICK.bat)).
-2. Nhấp đúp **`CHAY_KIEM_TRA_MAY_1CLICK.bat`** — Công cụ tự động xin quyền **Administrator cao nhất**, bật chuẩn font tiếng Việt UTF-8 và mở Menu chọn chức năng `[1]..[8]`.
+2. Nhấp đúp **`CHAY_KIEM_TRA_MAY_1CLICK.bat`** — Công cụ tự động xin quyền **Administrator cao nhất**, bật chuẩn font tiếng Việt UTF-8 và mở Menu chọn chức năng `[1]..[9]`.
 
 ---
 
-## 3. Các Chức Năng Trong Menu Tùy Chọn (`[1]` → `[8]`)
+## 3. Các Chức Năng Trong Menu Tùy Chọn (`[1]` → `[9]`)
 
 | Tùy chọn trên Menu | Nội dung thực thi chuyên sâu |
 |---|---|
@@ -40,6 +40,7 @@ Chỉ cần chạy **1 lệnh duy nhất** dưới đây, công cụ sẽ tự �
 | **`[6]`** | **Quét Sâu Toàn Bộ Ổ Đĩa (`Full Disk Deep Scan` — Quyền Admin cao nhất + `SeBackupPrivilege`):** Quét toàn bộ các phân vùng tìm Virus, RAT, CoinMiner, Hack Tools, KMS/Crack, tệp giả mạo hai đuôi (`.pdf.exe`). **Chỉ rõ đường dẫn mở thẳng tới file (`explorer.exe /select`) và đề xuất câu lệnh CMD & PowerShell dọn dẹp sạch** *(không tự ý xóa ngầm)*. |
 | **`[7]`** | **CHẠY TẤT CẢ (Tổng Nghiệm Thu A–Z):** Thực thi trọn bộ Phần cứng `[1]` + Bản quyền `[4]` + Quét Bảo mật `[5]`. |
 | **`[8]`** | **Xuất Biên bản Nghiệm thu Hoàn chỉnh ra Microsoft Word (`.docx`):** Kết xuất trực tiếp tệp `.docx` chuẩn quốc tế OpenXML thuần .NET (**chạy ngay cả trên máy mới nghiệm thu chưa cài Microsoft Office**), định dạng bảng biểu phân màu chuyên nghiệp, có khung ký nghiệm thu và đóng dấu bản quyền ở mọi trang. |
+| **`[9]`** | **Gỡ Cài Đặt Sạch Phần Mềm (bắt buộc quyền Admin, tự xin UAC):** Chọn 1 hoặc nhiều danh mục: AutoCAD (mọi phiên bản), Photoshop (mọi phiên bản), Microsoft Office (mọi phiên bản), Phần mềm PDF (Foxit, Adobe Acrobat/Reader, ABBYY...), Windows.old, Bộ Adobe Creative Cloud, Diệt virus bên thứ ba (McAfee, Norton, Kaspersky...), Tiện ích hãng phần cứng (Armoury Crate, MSI Center, Intel DSA, GeForce Experience — **giữ nguyên driver**), Thành phần Windows (Edge, Copilot, OneDrive). Hiển thị **danh sách xem trước + cảnh báo đỏ sao lưu dữ liệu + xác nhận `Y/N`** (Windows.old / thành phần Windows phải gõ thêm `XOA`), tạo **System Restore Point**, gỡ tự động ẩn bằng trình gỡ chính hãng (MSI / Office C2R / Autodesk ODIS / Adobe HDBox / Inno / NSIS), dọn thư mục sót an toàn và lưu nhật ký `.txt` ra Desktop. **Không bao giờ gỡ** Visual C++, .NET, WebView2, Windows Defender, DirectX, driver; **không đụng** Desktop/Documents/Downloads/OneDrive của người dùng. |
 | **`[A]`** | **Nâng lên Quyền hạn Cao nhất (`Administrator + SeBackupPrivilege`)** ngay từ trong Menu. |
 
 ---

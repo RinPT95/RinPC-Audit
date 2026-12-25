@@ -77,6 +77,13 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 4. **Copyright Integrity Lock:**
    - Preserve exact copyright attribution across Console TUI and `.docx` report headers/footers:
      `Copyright © - Tiến Phạm - BQLDA ĐTXD Công trình Nông Nghiệp TP Đồng Nai`
+5. **Software Uninstaller Safety Lock (Menu `[9]`):**
+   - Uninstall runs ONLY from menu `[9]` / `-Mode Uninstall`, ONLY as Administrator, and NEVER from `[7] FullAll`.
+   - Every run MUST show the exact preview list, a red data-backup warning and require `Y`; Windows.old and Windows components (Edge, Copilot, OneDrive) additionally require typing `XOA`.
+   - The global deny-list (Visual C++, .NET, WebView2, Windows Defender/Security, DirectX, SDK, Microsoft Store, PowerShell, all hardware drivers/chipset/ME/RST, hotkey utilities, runtimes) ALWAYS overrides category matching.
+   - Windows.old deletion accepts ONLY the exact path `%SystemDrive%\Windows.old` (never `%SystemRoot%`, never a reparse point).
+   - Leftover cleanup deletes only folders under Program Files / ProgramData (and AppData only after a separate `Y`), never vendor-root folders, never Desktop/Documents/Downloads/Pictures/OneDrive, never `Common Files` / `WindowsApps` / `*\Microsoft`.
+   - Use only official vendor uninstallers (MSI, Office C2R, Autodesk ODIS, Adobe HDBox, Inno, NSIS); never `Invoke-Expression` on registry strings.
 
 ---
 

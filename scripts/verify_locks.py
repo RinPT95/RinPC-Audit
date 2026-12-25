@@ -9,7 +9,9 @@ Modeled on RinKey's verify_scripts_and_locks.py discipline (CLAUDE.md):
      and 0 PS 7-only cmdlets/operators (Join-String, ??, &&, ||).
   4. Verifies .bat files avoid %PATH% inside parenthesized blocks and raw %~dp0 in PS strings.
   5. Runs official Microsoft PowerShell AST Parser checking 0 ParseErrors and 0 CommandAst keyword bugs.
-  6. Runs live `RinPC-Audit.ps1 -SelfTest` (12/12 assertions including DOCX OpenXML validation).
+  6. Runs live `RinPC-Audit.ps1 -SelfTest` (17/17 assertions including DOCX OpenXML validation
+     and Software Uninstaller deny-list / path-guard / Y-N confirmation safety).
+  7. Verifies menu [7] FullAll never calls the uninstaller and the wizard confirms before executing.
 """
 from __future__ import annotations
 
@@ -59,6 +61,7 @@ def check_claude_md(errors: list[str]) -> None:
         "## 4. Goal-Driven Execution",
         "Windows PowerShell 5.1 & PowerShell 7 Compatibility Lock",
         "Zero-Office OpenXML Word Export Lock",
+        "Software Uninstaller Safety Lock",
         "Copyright © - Tiến Phạm - BQLDA ĐTXD Công trình Nông Nghiệp TP Đồng Nai",
     ]
     for req in required:
@@ -205,10 +208,10 @@ Write-Host "AST_CLEAN_OK"
     print(st.stdout.strip())
     if st.stderr.strip():
         print("[STDERR]", st.stderr.strip())
-    if st.returncode != 0 or "ALL SELF-TESTS PASSED (13/13)" not in st.stdout or st.stderr.strip():
-        fail(f"RinPC-Audit.ps1 -SelfTest did not pass 13/13 cleanly (exit={st.returncode})", errors)
+    if st.returncode != 0 or "ALL SELF-TESTS PASSED (17/17)" not in st.stdout or st.stderr.strip():
+        fail(f"RinPC-Audit.ps1 -SelfTest did not pass 17/17 cleanly (exit={st.returncode})", errors)
         return
-    ok("RinPC-Audit.ps1 -SelfTest: 13/13 (100%) PASSED with 0 stderr")
+    ok("RinPC-Audit.ps1 -SelfTest: 17/17 (100%) PASSED with 0 stderr")
 
     ui = subprocess.run([pwsh, "-NoProfile", "-File", str(main_ps1)], input="0\n", capture_output=True, text=True)
     if ui.returncode != 0 or ui.stderr.strip():
@@ -219,6 +222,38 @@ Write-Host "AST_CLEAN_OK"
         return
     ok("Interactive Menu & Mode [1] UI check: 0 stderr, 0 DISCIPLINE / RINPC-AUDIT strings")
 
+    un = subprocess.run([pwsh, "-NoProfile", "-File", str(main_ps1)], input="9\n\n0\n", capture_output=True, text=True)
+    if un.returncode != 0 or un.stderr.strip():
+        fail(f"Menu [9] uninstaller smoke test failed or leaked stderr: {un.stderr}", errors)
+        return
+    if re.search(r"(?i)(DISCIPLINE|RINPC-AUDIT)", un.stdout):
+        fail("Menu [9] output contains DISCIPLINE or RINPC-AUDIT!", errors)
+        return
+    ok("Menu [9] Uninstaller smoke test: 0 stderr, safe non-Windows/Non-Admin guard")
+
+
+def check_uninstaller_safety(errors: list[str]) -> None:
+    txt = (REPO_ROOT / "RinPC-Audit.ps1").read_text(encoding="ascii", errors="replace")
+    m = re.search(r'\{ \$_ -in @\("7", "FULLALL"\) \}(.*?)\{ \$_ -in @\("8"', txt, flags=re.S)
+    if not m or re.search(r"(?i)uninstall", m.group(1)):
+        fail("Menu [7] FullAll block must exist and must NEVER call the uninstaller", errors)
+        return
+    w = re.search(r"function Start-UninstallWizard \{(.*?)\n\}\r?\n", txt, flags=re.S)
+    if not w:
+        fail("Start-UninstallWizard function not found", errors)
+        return
+    body = w.group(1)
+    i_conf = body.find("Test-UninstallConfirmation")
+    i_exec = body.find("Invoke-UninstallPlan")
+    i_warn = body.find("Show-UninstallWarningBox")
+    if min(i_conf, i_exec, i_warn) < 0 or not (i_warn < i_conf < i_exec):
+        fail("Uninstall wizard must show warning, then confirm Y/N, before Invoke-UninstallPlan", errors)
+        return
+    if re.search(r"(?i)\bInvoke-Expression\b", txt):
+        fail("Invoke-Expression is forbidden (registry strings must never be executed via iex)", errors)
+        return
+    ok("Uninstaller safety: [7] never uninstalls, warning -> Y/N confirm -> execute order, 0 Invoke-Expression")
+
 
 def main() -> int:
     print("=== AUTOMATED REGRESSION-LOCK & SCRIPT SAFETY VERIFICATION ===")
@@ -228,6 +263,8 @@ def main() -> int:
     ps1_files = check_ascii_and_crlf(errors)
     if ps1_files and not errors:
         check_powershell_ast_and_selftest(ps1_files, errors)
+    if not errors:
+        check_uninstaller_safety(errors)
 
     print("================================================================")
     if errors:

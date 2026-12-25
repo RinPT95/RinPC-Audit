@@ -13,10 +13,10 @@
 param(
     [ValidateSet(
         "Interactive",
-        "1", "2", "3", "4", "5", "6", "7", "8",
+        "1", "2", "3", "4", "5", "6", "7", "8", "9",
         "HardwareFull", "CoreUpgrade", "StorageGpuDevices",
         "LicenseAudit", "SecurityQuick", "SecurityDeep",
-        "FullAll", "ExportWord"
+        "FullAll", "ExportWord", "Uninstall"
     )]
     [string]$Mode = "Interactive",
     [switch]$ExportWord,
@@ -4377,6 +4377,999 @@ $($body.ToString())
 }
 
 # ---------------------------------------------------------------------------
+# 10b. SOFTWARE CLEAN UNINSTALLER (MENU [9]) - SAFETY-LOCKED, ADMIN, Y/N CONFIRMED
+#      Rules: global deny-list > category regex; preview + red warning + Y/N
+#      (+ second confirmation "XOA" for Windows.old / Windows components);
+#      drivers are NEVER removed; user data folders are NEVER touched.
+# ---------------------------------------------------------------------------
+$Script:UninstallExecCount = 0
+
+$Script:UninstallProtectedRegex = '(?i)(Visual C\+\+|Redistributable|\.NET|WebView2|Windows Defender|Microsoft Defender|Windows Security|DirectX|Windows SDK|Software Development Kit|Microsoft Store|Update Health Tools|PowerShell|Windows Driver Package|Graphics Driver|Display Driver|Audio Driver|HD Audio|Chipset|Network Driver|LAN Driver|Wi-?Fi|Wireless|Bluetooth|Ethernet|Realtek|PhysX|Management Engine|Rapid Storage|Optane|Serial IO|Thunderbolt|Touchpad|Synaptics|Card Reader|Hotkey|ATK Package|System Event Utility|Firmware|BIOS|Runtime)'
+
+$Script:UninstallSharedVendorRegex = '(?i)^(Common Files|Microsoft|Microsoft Shared|Windows.*|WindowsApps|ModifiableWindowsApps|Internet Explorer|Reference Assemblies|dotnet|PackageManagement|WindowsPowerShell|Uninstall Information|Package Cache|Microsoft Office.*|Microsoft OneDrive|Adobe|Autodesk|Intel|NVIDIA|NVIDIA Corporation|ASUS|ASUSTeK|MSI|Dell|HP|Hewlett-Packard|Lenovo|Gigabyte|Acer|Realtek|Foxit Software|ABBYY|Nitro|Tracker Software|McAfee|Norton.*|Kaspersky Lab|ESET|AVAST Software|Avast Software|AVG|Bitdefender)$'
+
+$Script:AutodeskSharedRegex = '(?i)^Autodesk (Genuine Service|Single Sign On Component|Material Library|Advanced Material Library|Licensing|Access|Identity Manager|Desktop App|Save to Web and Mobile|App Manager|Featured Apps)'
+
+function Get-UninstallCategoryDefinitions {
+    $defs = @(
+        [pscustomobject]@{ Id = 1; Kind = "Apps"; Title = (U "AutoCAD (t\u1EA5t c\u1EA3 phi\u00EAn b\u1EA3n: AutoCAD, LT, g\u00F3i ng\u00F4n ng\u1EEF, th\u00E0nh ph\u1EA7n d\u00F9ng chung)")
+            Include = '(?i)\bAutoCAD\b'; Publisher = '(?i)Autodesk'; Exclude = '' }
+        [pscustomobject]@{ Id = 2; Kind = "Apps"; Title = (U "Adobe Photoshop (t\u1EA5t c\u1EA3 phi\u00EAn b\u1EA3n)")
+            Include = '(?i)Photoshop'; Publisher = '(?i)Adobe'; Exclude = '' }
+        [pscustomobject]@{ Id = 3; Kind = "Apps"; Title = (U "Microsoft Office (t\u1EA5t c\u1EA3 phi\u00EAn b\u1EA3n 2007-2024, Microsoft 365, Visio, Project)")
+            Include = '(?i)^(Microsoft (Office|365|Visio|Project|OneNote|Access|Excel|Word|PowerPoint|Outlook|Publisher)\b|Office 16 Click-to-Run)'
+            Publisher = '(?i)Microsoft'; Exclude = '(?i)(Proofing|Language Pack|MUI|Shared|Access database engine|Deployment Tool|Extensibility|Licensing Component|Localization|Interop|Redistributable|Web Components|Connector)' }
+        [pscustomobject]@{ Id = 4; Kind = "Apps"; Title = (U "Ph\u1EA7n m\u1EC1m PDF (Foxit, Adobe Acrobat/Reader, ABBYY, Nitro, PDF-XChange, PDF24...)")
+            Include = '(?i)(Foxit|Adobe Acrobat|Acrobat Reader|Adobe Reader|ABBYY\s+(FineReader|PDF)|Nitro (PDF|Pro)|PDF-XChange|PDFelement|Sumatra ?PDF|Soda PDF|PDF24|PDFsam|Bluebeam|Solid PDF)'
+            Publisher = ''; Exclude = '(?i)(Printer Driver|Print Driver)' }
+        [pscustomobject]@{ Id = 5; Kind = "WindowsOld"; Title = (U "Th\u01B0 m\u1EE5c Windows.old (b\u1EA3n Windows c\u0169 c\u00F2n l\u1EA1i sau khi n\u00E2ng c\u1EA5p)")
+            Include = ''; Publisher = ''; Exclude = '' }
+        [pscustomobject]@{ Id = 6; Kind = "Apps"; Title = (U "B\u1ED9 Adobe Creative Cloud (Illustrator, Premiere, After Effects, InDesign... + CC Desktop)")
+            Include = '(?i)^Adobe (Creative Cloud|Photoshop|Illustrator|Premiere|After Effects|InDesign|InCopy|Lightroom|Media Encoder|Audition|Animate|Dreamweaver|XD|Bridge|Character Animator|Dimension|Substance|Fresco|Prelude|Genuine Service)'
+            Publisher = '(?i)Adobe'; Exclude = '(?i)(Acrobat|Reader)' }
+        [pscustomobject]@{ Id = 7; Kind = "Apps"; Title = (U "Ph\u1EA7n m\u1EC1m di\u1EC7t virus b\u00EAn th\u1EE9 ba (McAfee, Norton, Kaspersky, Avast, AVG, ESET...)")
+            Include = '(?i)(McAfee|Norton|Kaspersky|Avast|\bAVG\b|Avira|\bESET\b|Bitdefender|Trend Micro|Sophos|Malwarebytes|\bBkav\s+(Pro|Home|Endpoint|Internet Security|Antivirus|Enterprise)\b|CMC (Antivirus|Internet Security)|Panda (Dome|Free Antivirus|Security)|Webroot|Comodo|360 Total Security|ZoneAlarm|Total ?AV|F-Secure|G DATA)'
+            Publisher = ''; Exclude = '(?i)(Browser|Comodo (Dragon|IceDragon)|\bBkav\s*CA\b|Token|Signer|eHoaDon|eInvoice|eContract|Tvan|IVAN)' }
+        [pscustomobject]@{ Id = 8; Kind = "Apps"; Title = (U "Ti\u1EC7n \u00EDch h\u00E3ng ph\u1EA7n c\u1EE9ng (Armoury Crate, MSI Center, Intel DSA, GeForce Experience...) - GI\u1EEE NGUY\u00CAN DRIVER")
+            Include = '(?i)(Armoury Crate|ASUS (Aura|AI Suite|GPU Tweak|Live Update|Business Manager|Product Register|Framework Service)|ROG Live Service|AURA Lighting|MSI (Center|Dragon Center|Live Update|Mystic Light|Afterburner)|Dragon Center|Intel.*Driver (&|and) Support Assistant|Intel.*Computing Improvement|Intel.*Unison|NVIDIA GeForce Experience|^NVIDIA App\b|NVIDIA FrameView|Lenovo (Vantage|Now)|Dell (SupportAssist|Digital Delivery|Optimizer)|HP (Support Assistant|Documentation|JumpStart)|GIGABYTE (Control Center|App Center)|RGB Fusion|Acer (Care Center|Jumpstart))'
+            Publisher = ''; Exclude = '' }
+        [pscustomobject]@{ Id = 9; Kind = "WinComponents"; Title = (U "Th\u00E0nh ph\u1EA7n t\u00EDch h\u1EE3p s\u00E2u c\u1EE7a Windows (Microsoft Edge, Copilot, OneDrive)")
+            Include = ''; Publisher = ''; Exclude = '' }
+    )
+    return $defs
+}
+
+function New-UninstallEntry {
+    param(
+        [string]$Name = "", [string]$Version = "", [string]$Publisher = "",
+        [string]$UninstallString = "", [string]$QuietUninstallString = "",
+        [string]$KeyName = "", [string]$RegistryPath = "", [int64]$WindowsInstaller = 0,
+        [string]$InstallLocation = "", [int64]$SystemComponent = 0, [string]$ParentKeyName = ""
+    )
+    return [pscustomobject]@{
+        Name = $Name; Version = $Version; Publisher = $Publisher
+        UninstallString = $UninstallString; QuietUninstallString = $QuietUninstallString
+        KeyName = $KeyName; RegistryPath = $RegistryPath; WindowsInstaller = $WindowsInstaller
+        InstallLocation = $InstallLocation; SystemComponent = $SystemComponent; ParentKeyName = $ParentKeyName
+    }
+}
+
+function Get-UninstallRegistryEntries {
+    $list = New-Object System.Collections.ArrayList
+    if (-not $Script:IsWindowsOs) { return @() }
+    $subPath = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+    $sources = @(
+        @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; View = [Microsoft.Win32.RegistryView]::Registry64; Tag = "HKLM64" },
+        @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; View = [Microsoft.Win32.RegistryView]::Registry32; Tag = "HKLM32" },
+        @{ Hive = [Microsoft.Win32.RegistryHive]::CurrentUser;  View = [Microsoft.Win32.RegistryView]::Default;    Tag = "HKCU" }
+    )
+    foreach ($src in $sources) {
+        $base = $null
+        $root = $null
+        try {
+            $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($src.Hive, $src.View)
+            $root = $base.OpenSubKey($subPath)
+            if ($null -eq $root) { continue }
+            foreach ($kn in $root.GetSubKeyNames()) {
+                $k = $null
+                try {
+                    $k = $root.OpenSubKey($kn)
+                    if ($null -eq $k) { continue }
+                    $name = [string]$k.GetValue("DisplayName", "")
+                    if ([string]::IsNullOrWhiteSpace($name)) { continue }
+                    $ver = [string]$k.GetValue("DisplayVersion", "")
+                    $e = New-UninstallEntry -Name $name.Trim() -Version $ver.Trim() `
+                        -Publisher ([string]$k.GetValue("Publisher", "")) `
+                        -UninstallString ([string]$k.GetValue("UninstallString", "")) `
+                        -QuietUninstallString ([string]$k.GetValue("QuietUninstallString", "")) `
+                        -KeyName $kn -RegistryPath ($src.Tag + "\" + $kn) `
+                        -WindowsInstaller (To-Int64 $k.GetValue("WindowsInstaller", 0) 0) `
+                        -InstallLocation ([string]$k.GetValue("InstallLocation", "")) `
+                        -SystemComponent (To-Int64 $k.GetValue("SystemComponent", 0) 0) `
+                        -ParentKeyName ([string]$k.GetValue("ParentKeyName", ""))
+                    [void]$list.Add($e)
+                } catch {
+                } finally {
+                    if ($null -ne $k) { $k.Close() }
+                }
+            }
+        } catch {
+        } finally {
+            if ($null -ne $root) { $root.Close() }
+            if ($null -ne $base) { $base.Close() }
+        }
+    }
+    return @($list)
+}
+
+function Test-ProtectedSoftware {
+    param([AllowNull()][string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $true }
+    return ($Name -match $Script:UninstallProtectedRegex)
+}
+
+function Test-UninstallEntryUsable {
+    param($Entry)
+    if ([string]::IsNullOrWhiteSpace($Entry.Name)) { return $false }
+    if ($Entry.SystemComponent -eq 1) { return $false }
+    if (-not [string]::IsNullOrWhiteSpace($Entry.ParentKeyName)) { return $false }
+    if ($Entry.Name -match '\bKB\d{6,}\b') { return $false }
+    if ([string]::IsNullOrWhiteSpace($Entry.UninstallString) -and [string]::IsNullOrWhiteSpace($Entry.QuietUninstallString)) { return $false }
+    return $true
+}
+
+function Test-UninstallEntryMatch {
+    param($Entry, $Category)
+    if ($Category.Kind -ne "Apps") { return $false }
+    if (-not (Test-UninstallEntryUsable $Entry)) { return $false }
+    if (Test-ProtectedSoftware $Entry.Name) { return $false }
+    if ($Entry.Name -notmatch $Category.Include) { return $false }
+    if (-not [string]::IsNullOrWhiteSpace($Category.Publisher) -and ([string]$Entry.Publisher) -notmatch $Category.Publisher) { return $false }
+    if (-not [string]::IsNullOrWhiteSpace($Category.Exclude) -and $Entry.Name -match $Category.Exclude) { return $false }
+    return $true
+}
+
+function Get-UninstallCandidates {
+    param([AllowEmptyCollection()][array]$Entries = @(), [int]$CategoryId)
+    $cat = @(Get-UninstallCategoryDefinitions | Where-Object { $_.Id -eq $CategoryId })
+    if ($cat.Count -eq 0 -or $null -eq $Entries) { return @() }
+    $c = $cat[0]
+    $hits = New-Object System.Collections.ArrayList
+    $seenNv = @{}
+    foreach ($e in $Entries) {
+        if (Test-UninstallEntryMatch $e $c) {
+            $nv = ($e.Name + "|" + $e.Version).ToLowerInvariant()
+            if (-not $seenNv.ContainsKey($nv)) { $seenNv[$nv] = $true; [void]$hits.Add($e) }
+        }
+    }
+    if ($CategoryId -eq 1 -and $hits.Count -gt 0) {
+        # Autodesk shared components: only when AutoCAD is present AND NO other Autodesk product remains
+        $others = @($Entries | Where-Object {
+            (Test-UninstallEntryUsable $_) -and
+            (([string]$_.Publisher -match '(?i)Autodesk') -or ($_.Name -match '(?i)\b(Autodesk|Revit|3ds Max|Inventor|Maya|Navisworks|Civil 3D|InfraWorks|Vault|DWG TrueView|Design Review|ReCap)\b')) -and
+            ($_.Name -notmatch '(?i)\bAutoCAD\b') -and ($_.Name -notmatch $Script:AutodeskSharedRegex)
+        })
+        if ($others.Count -eq 0) {
+            foreach ($e in $Entries) {
+                if ((Test-UninstallEntryUsable $e) -and ($e.Name -match $Script:AutodeskSharedRegex) -and (-not (Test-ProtectedSoftware $e.Name))) {
+                    $nv = ($e.Name + "|" + $e.Version).ToLowerInvariant()
+                    if (-not $seenNv.ContainsKey($nv)) { $seenNv[$nv] = $true; [void]$hits.Add($e) }
+                }
+            }
+        }
+    }
+    # Order: language packs first, main products, then shared parts / Creative Cloud desktop last
+    $sorted = @($hits | Sort-Object -Property @{ Expression = {
+        if ($_.Name -match '(?i)Language Pack') { 0 }
+        elseif (($_.Name -match $Script:AutodeskSharedRegex) -or ($_.Name -match '(?i)^Adobe (Creative Cloud|Genuine Service)')) { 2 }
+        else { 1 }
+    } }, @{ Expression = { $_.Name } })
+    return $sorted
+}
+
+function Split-UninstallCommandLine {
+    param([AllowNull()][string]$CommandLine)
+    $res = [pscustomobject]@{ FilePath = ""; Arguments = "" }
+    if ([string]::IsNullOrWhiteSpace($CommandLine)) { return $res }
+    $cl = [Environment]::ExpandEnvironmentVariables($CommandLine.Trim())
+    if ($cl.StartsWith('"')) {
+        $end = $cl.IndexOf('"', 1)
+        if ($end -gt 1) {
+            $res.FilePath = $cl.Substring(1, $end - 1)
+            $res.Arguments = $cl.Substring($end + 1).Trim()
+            return $res
+        }
+    }
+    $first = [regex]::Match($cl, '^([A-Za-z0-9_\-]+(\.exe)?)(\s+(.*))?$')
+    if ($first.Success) {
+        $res.FilePath = $first.Groups[1].Value
+        $res.Arguments = $first.Groups[4].Value.Trim()
+        return $res
+    }
+    $m = [regex]::Match($cl, '^(.+?\.(exe|cmd|bat))(\s+(.*))?$', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if ($m.Success) {
+        $res.FilePath = $m.Groups[1].Value.Trim()
+        $res.Arguments = $m.Groups[4].Value.Trim()
+        return $res
+    }
+    $res.FilePath = $cl
+    return $res
+}
+
+function New-UninstallCommand {
+    param($Entry)
+    $cmd = [pscustomobject]@{ FilePath = ""; Arguments = ""; Method = "Interactive"; Silent = $false; OfficeProductId = "" }
+    $us = [string]$Entry.UninstallString
+    $qs = [string]$Entry.QuietUninstallString
+    $split = Split-UninstallCommandLine $us
+    $leaf = ""
+    if (-not [string]::IsNullOrWhiteSpace($split.FilePath)) {
+        $leaf = [regex]::Match($split.FilePath, '[^\\/]+$').Value
+    }
+    $guidRx = '\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}'
+
+    if ($us -match '(?i)OfficeClickToRun\.exe') {
+        $cmd.FilePath = $split.FilePath
+        $cmd.Arguments = ($split.Arguments + " DisplayLevel=False").Trim()
+        $cmd.Method = "OfficeC2R"; $cmd.Silent = $true
+        return $cmd
+    }
+    $offMsi = [regex]::Match($us, '(?i)Office Setup Controller\\setup\.exe"?\s+/uninstall\s+([A-Za-z0-9\.]+)')
+    if ($offMsi.Success) {
+        $cmd.FilePath = $split.FilePath
+        $cmd.Arguments = ($split.Arguments + ' /config "{CONFIG}"').Trim()
+        $cmd.OfficeProductId = $offMsi.Groups[1].Value
+        $cmd.Method = "OfficeMsiSetup"; $cmd.Silent = $true
+        return $cmd
+    }
+    if ($split.FilePath -match '(?i)\\AdODIS\\.*Installer\.exe$') {
+        $cmd.FilePath = $split.FilePath
+        $a = $split.Arguments
+        if ($a -notmatch '(^|\s)-q(\s|$)') { $a = ("-q " + $a).Trim() }
+        $cmd.Arguments = $a
+        $cmd.Method = "AutodeskODIS"; $cmd.Silent = $true
+        return $cmd
+    }
+    if (-not [string]::IsNullOrWhiteSpace($qs)) {
+        $qsplit = Split-UninstallCommandLine $qs
+        $cmd.FilePath = $qsplit.FilePath
+        $cmd.Arguments = $qsplit.Arguments
+        $cmd.Method = "QuietUninstallString"; $cmd.Silent = $true
+        return $cmd
+    }
+    if ($split.FilePath -match '(?i)\\HDBox\\Uninstaller\.exe$') {
+        $sap  = [regex]::Match($us, '(?i)--sapCode=([A-Za-z0-9]+)').Groups[1].Value
+        $ver  = [regex]::Match($us, '(?i)--baseVersion=([0-9\.]+)').Groups[1].Value
+        if ([string]::IsNullOrWhiteSpace($ver)) {
+            $pv = [regex]::Match($us, '(?i)--productVersion=([0-9]+)').Groups[1].Value
+            if (-not [string]::IsNullOrWhiteSpace($pv)) { $ver = $pv + ".0" }
+        }
+        $plat = [regex]::Match($us, '(?i)--(productPlatform|platform)=([A-Za-z0-9]+)').Groups[2].Value
+        if ([string]::IsNullOrWhiteSpace($plat)) { $plat = "win64" }
+        $cmd.FilePath = $split.FilePath
+        if (-not [string]::IsNullOrWhiteSpace($sap) -and -not [string]::IsNullOrWhiteSpace($ver)) {
+            $cmd.Arguments = "--uninstall=1 --sapCode=$sap --baseVersion=$ver --platform=$plat --deleteUserPreferences=false"
+            $cmd.Method = "AdobeHDBox"; $cmd.Silent = $true
+        } else {
+            $cmd.Arguments = $split.Arguments
+        }
+        return $cmd
+    }
+    if (($Entry.WindowsInstaller -eq 1) -or ($us -match '(?i)msiexec')) {
+        $g = [regex]::Match([string]$Entry.KeyName, ('^' + $guidRx + '$'))
+        if (-not $g.Success) { $g = [regex]::Match($us, $guidRx) }
+        if ($g.Success) {
+            $cmd.FilePath = "msiexec.exe"
+            $cmd.Arguments = "/x " + $g.Value + " /qn /norestart"
+            $cmd.Method = "MSI"; $cmd.Silent = $true
+            return $cmd
+        }
+    }
+    if ($leaf -match '(?i)^unins\d{3}\.exe$') {
+        $cmd.FilePath = $split.FilePath
+        $cmd.Arguments = ($split.Arguments + " /VERYSILENT /SUPPRESSMSGBOXES /NORESTART").Trim()
+        $cmd.Method = "InnoSetup"; $cmd.Silent = $true
+        return $cmd
+    }
+    if ($leaf -match '(?i)^(uninst|uninstall|uninstaller)\.exe$') {
+        $cmd.FilePath = $split.FilePath
+        $a = $split.Arguments
+        if ($a -notmatch '(?i)(^|\s)/S(\s|$)') { $a = ($a + " /S").Trim() }
+        $cmd.Arguments = $a
+        $cmd.Method = "NSIS"; $cmd.Silent = $true
+        return $cmd
+    }
+    $cmd.FilePath = $split.FilePath
+    $cmd.Arguments = $split.Arguments
+    if ([string]::IsNullOrWhiteSpace($cmd.FilePath)) { $cmd.Method = "None" }
+    return $cmd
+}
+
+function ConvertTo-NormalizedWinPath {
+    param([AllowNull()][string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return "" }
+    $p = $Path.Trim().Trim('"').Replace('/', '\')
+    $p = [regex]::Replace($p, '^(\\\\\?\\|\\\?\?\\)', '')
+    $prefix = ""
+    if ($p -match '^[A-Za-z]:') { $prefix = $p.Substring(0, 2).ToUpperInvariant(); $p = $p.Substring(2) }
+    $stack = New-Object System.Collections.ArrayList
+    foreach ($rawSeg in $p.Split('\')) {
+        $seg = $rawSeg
+        if ($seg -ne "..") { $seg = $seg.TrimEnd('.', ' ') }
+        if ($seg -eq "" -or $seg -eq ".") { continue }
+        if ($seg -eq "..") {
+            if ($stack.Count -gt 0) { $stack.RemoveAt($stack.Count - 1) }
+            continue
+        }
+        [void]$stack.Add($seg)
+    }
+    return ($prefix + "\" + (@($stack) -join "\")).TrimEnd('\')
+}
+
+function Test-PathIsUnderOrEqual {
+    param([string]$Child, [string]$Parent)
+    $c = (ConvertTo-NormalizedWinPath $Child).ToLowerInvariant()
+    $p = (ConvertTo-NormalizedWinPath $Parent).ToLowerInvariant()
+    if ([string]::IsNullOrEmpty($c) -or [string]::IsNullOrEmpty($p)) { return $false }
+    return (($c -eq $p) -or $c.StartsWith($p + "\"))
+}
+
+function Test-SafeWindowsOldPath {
+    param([string]$Path, [string]$SystemDrive, [string]$SystemRoot)
+    if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($SystemDrive)) { return $false }
+    $n = ConvertTo-NormalizedWinPath $Path
+    $expected = ConvertTo-NormalizedWinPath ($SystemDrive.TrimEnd('\') + "\Windows.old")
+    if ($n.ToLowerInvariant() -ne $expected.ToLowerInvariant()) { return $false }
+    if (-not [string]::IsNullOrWhiteSpace($SystemRoot)) {
+        if (Test-PathIsUnderOrEqual $n $SystemRoot) { return $false }
+        if (Test-PathIsUnderOrEqual $SystemRoot $n) { return $false }
+    }
+    return $true
+}
+
+function Test-SafeLeftoverPath {
+    param(
+        [string]$Path,
+        [AllowEmptyCollection()][string[]]$AllowedRoots = @(),
+        [AllowEmptyCollection()][string[]]$ProtectedPaths = @()
+    )
+    if ([string]::IsNullOrWhiteSpace($Path) -or $Path -match '[~*?"<>|]') { return $false }
+    $n = ConvertTo-NormalizedWinPath $Path
+    if ([string]::IsNullOrEmpty($n) -or $n.Length -le 3) { return $false }
+    $rootHit = ""
+    foreach ($r in $AllowedRoots) {
+        if ([string]::IsNullOrWhiteSpace($r)) { continue }
+        $rn = ConvertTo-NormalizedWinPath $r
+        if ($n.ToLowerInvariant().StartsWith($rn.ToLowerInvariant() + "\")) { $rootHit = $rn; break }
+    }
+    if ([string]::IsNullOrEmpty($rootHit)) { return $false }
+    $rel = @($n.Substring($rootHit.Length).Trim('\').Split('\') | Where-Object { $_ -ne "" })
+    if ($rel.Count -eq 0) { return $false }
+    if ($rel.Count -eq 1 -and $rel[0] -match $Script:UninstallSharedVendorRegex) { return $false }
+    foreach ($pp in $ProtectedPaths) {
+        if ([string]::IsNullOrWhiteSpace($pp)) { continue }
+        if ((Test-PathIsUnderOrEqual $n $pp) -or (Test-PathIsUnderOrEqual $pp $n)) { return $false }
+    }
+    return $true
+}
+
+function Get-UninstallProtectedPaths {
+    $list = New-Object System.Collections.ArrayList
+    $cands = @(
+        $env:SystemRoot, $env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial,
+        [Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("MyDocuments"),
+        [Environment]::GetFolderPath("MyPictures"), [Environment]::GetFolderPath("MyVideos"),
+        [Environment]::GetFolderPath("MyMusic")
+    )
+    foreach ($c in $cands) { if (-not [string]::IsNullOrWhiteSpace($c)) { [void]$list.Add($c) } }
+    if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        foreach ($sub in @("Downloads", "OneDrive")) { [void]$list.Add((Join-Path $env:USERPROFILE $sub)) }
+    }
+    foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if ([string]::IsNullOrWhiteSpace($pf)) { continue }
+        foreach ($sub in @("Common Files", "WindowsApps", "Windows Defender", "Microsoft\EdgeWebView")) {
+            [void]$list.Add((Join-Path $pf $sub))
+        }
+    }
+    foreach ($ad in @($env:ProgramData, $env:APPDATA, $env:LOCALAPPDATA)) {
+        if (-not [string]::IsNullOrWhiteSpace($ad)) { [void]$list.Add((Join-Path $ad "Microsoft")) }
+    }
+    return @($list)
+}
+
+function ConvertTo-SelectionList {
+    param([AllowNull()][string]$Text, [int]$Max = 9)
+    $out = New-Object System.Collections.ArrayList
+    if ([string]::IsNullOrWhiteSpace($Text)) { return @() }
+    foreach ($tok in ($Text -split '[,;\s]+')) {
+        $v = 0
+        if ([int]::TryParse($tok.Trim(), [ref]$v)) {
+            if ($v -ge 1 -and $v -le $Max -and -not $out.Contains($v)) { [void]$out.Add($v) }
+        }
+    }
+    return @($out | Sort-Object)
+}
+
+function Test-UninstallConfirmation {
+    param([AllowNull()][string]$FirstAnswer, [AllowNull()][string]$SecondAnswer, [bool]$NeedSecond = $false)
+    if ([string]::IsNullOrWhiteSpace($FirstAnswer)) { return $false }
+    if ($FirstAnswer.Trim() -notmatch '^(?i)(Y|YES|CO)$') { return $false }
+    if ($NeedSecond) {
+        if ([string]::IsNullOrWhiteSpace($SecondAnswer)) { return $false }
+        if ($SecondAnswer.Trim().ToUpperInvariant() -ne "XOA") { return $false }
+    }
+    return $true
+}
+
+function New-UninstallPlanItem {
+    param([int]$CategoryId, [string]$Kind, [string]$Name, [string]$Version = "", $Command = $null, $Entry = $null, $Extra = $null)
+    return [pscustomobject]@{
+        CategoryId = $CategoryId; Kind = $Kind; Name = $Name; Version = $Version
+        Command = $Command; Entry = $Entry; Extra = $Extra
+    }
+}
+
+function Get-WindowsComponentTargets {
+    param([AllowEmptyCollection()][array]$Entries = @())
+    $t = [pscustomobject]@{ EdgeFile = ""; EdgeArgs = ""; CopilotPackages = @(); OneDriveFile = ""; OneDriveArgs = "" }
+    if (-not $Script:IsWindowsOs) { return $t }
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    try {
+      try {
+        $edgeEntry = @($Entries | Where-Object { $_.Name -eq "Microsoft Edge" -and -not [string]::IsNullOrWhiteSpace($_.UninstallString) })
+        if ($edgeEntry.Count -gt 0) {
+            $sp = Split-UninstallCommandLine $edgeEntry[0].UninstallString
+            if ((-not [string]::IsNullOrWhiteSpace($sp.FilePath)) -and (Test-Path -ErrorAction SilentlyContinue -LiteralPath $sp.FilePath)) {
+                $t.EdgeFile = $sp.FilePath
+                $t.EdgeArgs = $sp.Arguments
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($t.EdgeFile)) {
+            foreach ($pf in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+                if ([string]::IsNullOrWhiteSpace($pf)) { continue }
+                $appDir = Join-Path $pf "Microsoft\Edge\Application"
+                if (-not (Test-Path -ErrorAction SilentlyContinue -LiteralPath $appDir)) { continue }
+                foreach ($d in @(Get-ChildItem -LiteralPath $appDir -Directory 2>$null)) {
+                    $s = Join-Path $d.FullName "Installer\setup.exe"
+                    if (Test-Path -ErrorAction SilentlyContinue -LiteralPath $s) {
+                        $t.EdgeFile = $s
+                        $t.EdgeArgs = "--uninstall --msedge --channel=stable --system-level --verbose-logging"
+                        break
+                    }
+                }
+                if (-not [string]::IsNullOrWhiteSpace($t.EdgeFile)) { break }
+            }
+        }
+        if ((-not [string]::IsNullOrWhiteSpace($t.EdgeFile)) -and ($t.EdgeArgs -notmatch '--force-uninstall')) {
+            $t.EdgeArgs = ($t.EdgeArgs + " --force-uninstall").Trim()
+        }
+      } catch {
+      }
+      try {
+        if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+            $pk = @(Get-AppxPackage -AllUsers -WarningAction SilentlyContinue 2>$null | Where-Object {
+                $_.Name -match '^(Microsoft\.Copilot|Microsoft\.Windows\.Ai\.Copilot)'
+            } | ForEach-Object { $_.PackageFullName })
+            $t.CopilotPackages = @($pk | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+        }
+      } catch {
+      }
+
+        $odEntry = @($Entries | Where-Object { $_.Name -match '^Microsoft OneDrive$' -and -not [string]::IsNullOrWhiteSpace($_.UninstallString) })
+        if ($odEntry.Count -gt 0) {
+            $sp2 = Split-UninstallCommandLine $odEntry[0].UninstallString
+            if ((-not [string]::IsNullOrWhiteSpace($sp2.FilePath)) -and (Test-Path -ErrorAction SilentlyContinue -LiteralPath $sp2.FilePath)) {
+                $t.OneDriveFile = $sp2.FilePath
+                $t.OneDriveArgs = $sp2.Arguments
+                if ($t.OneDriveArgs -notmatch '(?i)/uninstall') { $t.OneDriveArgs = ($t.OneDriveArgs + " /uninstall").Trim() }
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($t.OneDriveFile)) {
+            $hasOd = $false
+            foreach ($odExe in @((Join-Path ([string]$env:LOCALAPPDATA) "Microsoft\OneDrive\OneDrive.exe"),
+                                 (Join-Path ([string]$env:ProgramFiles) "Microsoft OneDrive\OneDrive.exe"))) {
+                if (Test-Path -ErrorAction SilentlyContinue -LiteralPath $odExe) { $hasOd = $true }
+            }
+            if ($hasOd) {
+                foreach ($setupExe in @((Join-Path ([string]$env:SystemRoot) "SysWOW64\OneDriveSetup.exe"),
+                                        (Join-Path ([string]$env:SystemRoot) "System32\OneDriveSetup.exe"))) {
+                    if (Test-Path -ErrorAction SilentlyContinue -LiteralPath $setupExe) {
+                        $t.OneDriveFile = $setupExe
+                        $t.OneDriveArgs = "/uninstall"
+                        break
+                    }
+                }
+            }
+        }
+        $odMachine = Join-Path ([string]$env:ProgramFiles) "Microsoft OneDrive\OneDrive.exe"
+        if ((-not [string]::IsNullOrWhiteSpace($t.OneDriveFile)) -and (Test-Path -ErrorAction SilentlyContinue -LiteralPath $odMachine) -and ($t.OneDriveArgs -notmatch '(?i)/allusers')) {
+            $t.OneDriveArgs = ($t.OneDriveArgs + " /allusers").Trim()
+        }
+    } catch {
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+    return $t
+}
+
+function New-UninstallPlan {
+    param(
+        [AllowEmptyCollection()][array]$Entries = @(),
+        [AllowEmptyCollection()][int[]]$Categories = @(),
+        [AllowEmptyCollection()][int[]]$ComponentChoices = @(),
+        $Components = $null,
+        [string]$WindowsOldPath = "",
+        [bool]$WindowsOldExists = $false
+    )
+    $plan = New-Object System.Collections.ArrayList
+    $seen = @{}
+    $ccDesktop = New-Object System.Collections.ArrayList
+    foreach ($cid in @(1, 2, 3, 4, 6, 7, 8)) {
+        if ($Categories -notcontains $cid) { continue }
+        foreach ($e in @(Get-UninstallCandidates -Entries $Entries -CategoryId $cid)) {
+            $key = ($e.Name + "|" + $e.Version).ToLowerInvariant()
+            if ($seen.ContainsKey($key)) { continue }
+            $seen[$key] = $true
+            $item = New-UninstallPlanItem -CategoryId $cid -Kind "App" -Name $e.Name -Version $e.Version -Command (New-UninstallCommand $e) -Entry $e
+            if ($e.Name -match '(?i)^Adobe Creative Cloud$') { [void]$ccDesktop.Add($item) } else { [void]$plan.Add($item) }
+        }
+    }
+    foreach ($ci in $ccDesktop) { [void]$plan.Add($ci) }
+
+    if ($Categories -contains 9 -and $null -ne $Components) {
+        if ($ComponentChoices -contains 2 -and @($Components.CopilotPackages).Count -gt 0) {
+            [void]$plan.Add((New-UninstallPlanItem -CategoryId 9 -Kind "Copilot" -Name "Microsoft Copilot" -Extra @($Components.CopilotPackages)))
+        }
+        if ($ComponentChoices -contains 3 -and -not [string]::IsNullOrWhiteSpace($Components.OneDriveFile)) {
+            $odCmd = [pscustomobject]@{ FilePath = $Components.OneDriveFile; Arguments = $Components.OneDriveArgs; Method = "OneDriveSetup"; Silent = $true; OfficeProductId = "" }
+            [void]$plan.Add((New-UninstallPlanItem -CategoryId 9 -Kind "OneDrive" -Name "Microsoft OneDrive" -Command $odCmd))
+        }
+        if ($ComponentChoices -contains 1 -and -not [string]::IsNullOrWhiteSpace($Components.EdgeFile)) {
+            $edCmd = [pscustomobject]@{ FilePath = $Components.EdgeFile; Arguments = $Components.EdgeArgs; Method = "EdgeSetup"; Silent = $true; OfficeProductId = "" }
+            [void]$plan.Add((New-UninstallPlanItem -CategoryId 9 -Kind "Edge" -Name "Microsoft Edge" -Command $edCmd))
+        }
+    }
+    if ($Categories -contains 5 -and $WindowsOldExists -and -not [string]::IsNullOrWhiteSpace($WindowsOldPath)) {
+        [void]$plan.Add((New-UninstallPlanItem -CategoryId 5 -Kind "WindowsOld" -Name "Windows.old" -Extra $WindowsOldPath))
+    }
+    return @($plan)
+}
+
+function Get-UninstallOfficialToolHint {
+    param([string]$Name)
+    $map = @(
+        @('(?i)McAfee',      'McAfee Consumer Product Removal (MCPR): https://www.mcafee.com/support/?articleId=TS101331'),
+        @('(?i)Norton',      'Norton Remove and Reinstall: https://support.norton.com/sp/en/us/home/current/solutions/kb20080710133834EN'),
+        @('(?i)Kaspersky',   'Kaspersky kavremover: https://support.kaspersky.com/common/uninstall/1464'),
+        @('(?i)Avast',       'Avast Uninstall Utility: https://www.avast.com/uninstall-utility'),
+        @('(?i)\bESET\b',    'ESET Uninstaller: https://support.eset.com/en/kb2289'),
+        @('(?i)Adobe',       'Adobe Creative Cloud Cleaner Tool: https://helpx.adobe.com/creative-cloud/kb/cc-cleaner-tool-installation-problems.html'),
+        @('(?i)(Microsoft (Office|365|Visio|Project))', 'Microsoft Office Uninstall Support Tool: https://aka.ms/SaRA-OfficeUninstallFromPC'),
+        @('(?i)(Autodesk|AutoCAD)', 'Autodesk Clean Uninstall: https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/Clean-uninstall.html'),
+        @('(?i)Armoury Crate', 'Armoury Crate Uninstall Tool: https://www.asus.com/support/ (tim "Armoury Crate Uninstall Tool")')
+    )
+    foreach ($m in $map) {
+        if ($Name -match $m[0]) { return $m[1] }
+    }
+    return ""
+}
+
+function Invoke-UninstallProcess {
+    param([string]$FilePath, [string]$Arguments = "")
+    $Script:UninstallExecCount++
+    try {
+        $sp = @{ FilePath = $FilePath; Wait = $true; PassThru = $true; ErrorAction = "Stop" }
+        if (-not [string]::IsNullOrWhiteSpace($Arguments)) { $sp["ArgumentList"] = $Arguments }
+        $p = Start-Process @sp
+        if ($null -eq $p) { return 0 }
+        return [int](To-Int64 $p.ExitCode -1)
+    } catch {
+        Write-Host (U "      [!] Kh\u00F4ng ch\u1EA1y \u0111\u01B0\u1EE3c tr\u00ECnh g\u1EE1: $($_.Exception.Message)") -ForegroundColor Yellow
+        return -1
+    }
+}
+
+function Invoke-WindowsOldRemoval {
+    param([string]$Path)
+    if (-not (Test-SafeWindowsOldPath -Path $Path -SystemDrive $env:SystemDrive -SystemRoot $env:SystemRoot)) {
+        Write-Host (U "      [!] \u0110\u01B0\u1EDDng d\u1EABn kh\u00F4ng h\u1EE3p l\u1EC7, t\u1EEB ch\u1ED1i xo\u00E1: $Path") -ForegroundColor Red
+        return -2
+    }
+    try {
+        $it = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if (($it.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            Write-Host (U "      [!] Windows.old l\u00E0 li\u00EAn k\u1EBFt (reparse point), t\u1EEB ch\u1ED1i xo\u00E1.") -ForegroundColor Red
+            return -2
+        }
+    } catch {
+        return -2
+    }
+    $q = '"' + $Path + '"'
+    [void](Invoke-UninstallProcess -FilePath "cmd.exe" -Arguments ("/c takeown /F " + $q + " /R /SKIPSL /A /D Y >nul 2>&1"))
+    [void](Invoke-UninstallProcess -FilePath "cmd.exe" -Arguments ("/c icacls " + $q + " /grant *S-1-5-32-544:F /T /L /C /Q >nul 2>&1"))
+    [void](Invoke-UninstallProcess -FilePath "cmd.exe" -Arguments ("/c rd /s /q " + $q))
+    if (Test-Path -ErrorAction SilentlyContinue -LiteralPath $Path) { return 1 }
+    return 0
+}
+
+function Invoke-CopilotRemoval {
+    param([AllowEmptyCollection()][string[]]$Packages = @())
+    $Script:UninstallExecCount++
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    $failed = 0
+    try {
+        foreach ($full in $Packages) {
+            try {
+                Remove-AppxPackage -Package $full -AllUsers -ErrorAction Stop -WarningAction SilentlyContinue
+            } catch {
+                try { Remove-AppxPackage -Package $full -ErrorAction Stop -WarningAction SilentlyContinue } catch { $failed++ }
+            }
+        }
+        if (Get-Command Get-AppxProvisionedPackage -ErrorAction SilentlyContinue) {
+            @(Get-AppxProvisionedPackage -Online 2>$null | Where-Object { $_.DisplayName -match '(?i)Copilot' }) | ForEach-Object {
+                [void](Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName -ErrorAction SilentlyContinue 2>$null)
+            }
+        }
+        foreach ($hive in @([Microsoft.Win32.Registry]::CurrentUser, [Microsoft.Win32.Registry]::LocalMachine)) {
+            $k = $null
+            try {
+                $k = $hive.CreateSubKey('Software\Policies\Microsoft\Windows\WindowsCopilot')
+                if ($null -ne $k) { $k.SetValue("TurnOffWindowsCopilot", 1, [Microsoft.Win32.RegistryValueKind]::DWord) }
+            } catch {
+            } finally {
+                if ($null -ne $k) { $k.Close() }
+            }
+        }
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+    return $failed
+}
+
+function New-UninstallSystemRestorePoint {
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = "SilentlyContinue"
+    try {
+        $r = Invoke-CimMethod -Namespace "root\default" -ClassName "SystemRestore" -MethodName "CreateRestorePoint" -Arguments @{
+            Description = "RinPC - Truoc khi go cai dat phan mem"; RestorePointType = [uint32]12; EventType = [uint32]100
+        } -ErrorAction Stop
+        return [int](To-Int64 $r.ReturnValue -1)
+    } catch {
+        return -1
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+}
+
+function Invoke-UninstallPlan {
+    param([AllowEmptyCollection()][array]$Plan = @(), [switch]$DryRun)
+    $results = New-Object System.Collections.ArrayList
+    $total = @($Plan).Count
+    $i = 0
+    foreach ($item in $Plan) {
+        $i++
+        $label = $item.Name
+        if (-not [string]::IsNullOrWhiteSpace($item.Version)) { $label = $label + " " + $item.Version }
+        Write-Host (U "  [$i/$total] \u0110ang g\u1EE1: $label") -ForegroundColor Cyan
+        $code = 0
+        if ($DryRun) {
+            [void]$results.Add([pscustomobject]@{ Item = $item; ExitCode = 0; DryRun = $true })
+            continue
+        }
+        switch ($item.Kind) {
+            "WindowsOld" { $code = Invoke-WindowsOldRemoval -Path ([string]$item.Extra) }
+            "Copilot"    { $code = Invoke-CopilotRemoval -Packages @($item.Extra) }
+            "OneDrive" {
+                Get-Process -Name "OneDrive" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+                $code = Invoke-UninstallProcess -FilePath $item.Command.FilePath -Arguments $item.Command.Arguments
+            }
+            default {
+                $argLine = [string]$item.Command.Arguments
+                if ($item.Command.Method -eq "OfficeMsiSetup") {
+                    $cfg = Join-Path ([System.IO.Path]::GetTempPath()) ("RinPC_OfficeUninstall_" + $item.Command.OfficeProductId + ".xml")
+                    $xml = '<Configuration Product="' + $item.Command.OfficeProductId + '"><Display Level="none" CompletionNotice="no" SuppressModal="yes" AcceptEula="yes" /><Setting Id="SETUP_REBOOT" Value="Never" /></Configuration>'
+                    [System.IO.File]::WriteAllText($cfg, $xml)
+                    $argLine = $argLine.Replace("{CONFIG}", $cfg)
+                }
+                if ($item.Command.Method -eq "None") {
+                    $code = -1
+                } else {
+                    if (-not $item.Command.Silent) {
+                        Write-Host (U "      [i] Tr\u00ECnh g\u1EE1 n\u00E0y kh\u00F4ng h\u1ED7 tr\u1EE3 ch\u1EA1y \u1EA9n: h\u00E3y b\u1EA5m Next/Uninstall tr\u00EAn c\u1EEDa s\u1ED5 v\u1EEBa m\u1EDF.") -ForegroundColor Yellow
+                    }
+                    $code = Invoke-UninstallProcess -FilePath $item.Command.FilePath -Arguments $argLine
+                }
+                if ($item.Command.Method -eq "OfficeMsiSetup") {
+                    Remove-Item -LiteralPath $cfg -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+        [void]$results.Add([pscustomobject]@{ Item = $item; ExitCode = $code; DryRun = $false })
+    }
+    return @($results)
+}
+
+function Test-UninstallItemStillPresent {
+    param($Item, [AllowEmptyCollection()][array]$AfterEntries = @(), $AfterComponents = $null)
+    switch ($Item.Kind) {
+        "App" {
+            $hit = @($AfterEntries | Where-Object { (Test-UninstallEntryUsable $_) -and ($_.RegistryPath -eq $Item.Entry.RegistryPath -or ($_.Name -eq $Item.Entry.Name -and $_.Version -eq $Item.Entry.Version)) })
+            return ($hit.Count -gt 0)
+        }
+        "WindowsOld" { return (Test-Path -ErrorAction SilentlyContinue -LiteralPath ([string]$Item.Extra)) }
+        "Copilot"    { return (@($AfterComponents.CopilotPackages).Count -gt 0) }
+        "OneDrive"   { return (-not [string]::IsNullOrWhiteSpace($AfterComponents.OneDriveFile)) }
+        "Edge"       { return (-not [string]::IsNullOrWhiteSpace($AfterComponents.EdgeFile)) }
+    }
+    return $false
+}
+
+function Get-UninstallLeftoverCandidates {
+    param(
+        [AllowEmptyCollection()][array]$Items = @(),
+        [AllowEmptyCollection()][array]$RemainingEntries = @(),
+        [switch]$AppData
+    )
+    $targets = New-Object System.Collections.ArrayList
+    $protected = Get-UninstallProtectedPaths
+    $apps = @($Items | Where-Object { $_.Kind -eq "App" })
+    if (-not $AppData) {
+        $pfRoots = @(@($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $remainingLocs = @($RemainingEntries | ForEach-Object { [string]$_.InstallLocation } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        foreach ($it in $apps) {
+            $loc = [Environment]::ExpandEnvironmentVariables([string]$it.Entry.InstallLocation).Trim().Trim('"')
+            if ([string]::IsNullOrWhiteSpace($loc)) { continue }
+            if (-not (Test-SafeLeftoverPath -Path $loc -AllowedRoots $pfRoots -ProtectedPaths $protected)) { continue }
+            $shared = $false
+            foreach ($rl in $remainingLocs) {
+                if ((Test-PathIsUnderOrEqual $rl $loc) -or (Test-PathIsUnderOrEqual $loc $rl)) { $shared = $true; break }
+            }
+            if (-not $shared) { [void]$targets.Add((ConvertTo-NormalizedWinPath $loc)) }
+        }
+        return @($targets | Select-Object -Unique)
+    }
+    $appRoots = @(@($env:APPDATA, $env:LOCALAPPDATA) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $rules = @(
+        @{ Vendor = "Autodesk";       Rx = '(?i)^AutoCAD';   AppRx = '(?i)\bAutoCAD\b' },
+        @{ Vendor = "Adobe";          Rx = '(?i)Photoshop';  AppRx = '(?i)Photoshop' },
+        @{ Vendor = "Foxit Software"; Rx = '.*';             AppRx = '(?i)Foxit' },
+        @{ Vendor = "ABBYY";          Rx = '(?i)FineReader'; AppRx = '(?i)ABBYY' },
+        @{ Vendor = "Adobe";          Rx = '(?i)^Acrobat';   AppRx = '(?i)(Acrobat|Adobe Reader)' },
+        @{ Vendor = "Adobe";          Rx = '(?i)(Creative Cloud|Illustrator|Premiere|After Effects|InDesign|Lightroom|Media Encoder|Audition|Animate|Dreamweaver|Bridge|\bXD\b|OOBE|CoreSync|AAMUpdater)'
+           AppRx = '(?i)^Adobe (Creative Cloud|Photoshop|Illustrator|Premiere|After Effects|InDesign|InCopy|Lightroom|Media Encoder|Audition|Animate|Dreamweaver|XD|Bridge|Character Animator|Dimension|Substance|Fresco|Prelude)' }
+    )
+    foreach ($rule in $rules) {
+        # Only when this product was removed AND no entry of the same product family remains installed
+        $wasRemoved = (@($apps | Where-Object { $_.Name -match $rule.AppRx }).Count -gt 0)
+        $stillThere = (@($RemainingEntries | Where-Object { (Test-UninstallEntryUsable $_) -and ([string]$_.Name -match $rule.AppRx) }).Count -gt 0)
+        if ((-not $wasRemoved) -or $stillThere) { continue }
+        foreach ($ar in $appRoots) {
+            $vdir = Join-Path $ar $rule.Vendor
+            if (-not (Test-Path -ErrorAction SilentlyContinue -LiteralPath $vdir)) { continue }
+            foreach ($d in @(Get-ChildItem -LiteralPath $vdir -Directory -Force -ErrorAction SilentlyContinue)) {
+                if ($d.Name -match $rule.Rx -and (Test-SafeLeftoverPath -Path $d.FullName -AllowedRoots $appRoots -ProtectedPaths $protected)) {
+                    [void]$targets.Add((ConvertTo-NormalizedWinPath $d.FullName))
+                }
+            }
+        }
+    }
+    return @($targets | Select-Object -Unique)
+}
+
+function Test-UninstallFolderDeletable {
+    param([string]$Path, [AllowEmptyCollection()][string[]]$Roots = @(), [switch]$AllowBinaries)
+    if (-not (Test-Path -ErrorAction SilentlyContinue -LiteralPath $Path)) { return $false }
+    # Refuse if the folder or any ancestor up to its allowed root is a junction / symlink
+    $cur = $Path
+    for ($guard = 0; $guard -lt 32; $guard++) {
+        try {
+            $gi = Get-Item -LiteralPath $cur -Force -ErrorAction Stop
+            if (($gi.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return $false }
+        } catch { return $false }
+        $atRoot = $false
+        foreach ($r in $Roots) { if ((ConvertTo-NormalizedWinPath $cur).ToLowerInvariant() -eq (ConvertTo-NormalizedWinPath $r).ToLowerInvariant()) { $atRoot = $true } }
+        if ($atRoot) { break }
+        $parent = Split-Path -Path $cur -Parent
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $cur) { break }
+        $cur = $parent
+    }
+    if ($AllowBinaries) { return $true }
+    # Refuse if executable binaries still remain (shared / still-used program folder)
+    $bin = @(Get-ChildItem -LiteralPath $Path -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\.(exe|dll|sys)$' } | Select-Object -First 1)
+    return ($bin.Count -eq 0)
+}
+
+function Remove-UninstallLeftovers {
+    param([AllowEmptyCollection()][string[]]$Paths = @(), [AllowEmptyCollection()][string[]]$ApprovedPaths = @(), [switch]$AllowBinaries)
+    $removed = New-Object System.Collections.ArrayList
+    $roots = @(@($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $env:APPDATA, $env:LOCALAPPDATA) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $approvedLower = @($ApprovedPaths | ForEach-Object { (ConvertTo-NormalizedWinPath $_).ToLowerInvariant() })
+    foreach ($t in @($Paths | Select-Object -Unique)) {
+        if ($approvedLower -notcontains (ConvertTo-NormalizedWinPath $t).ToLowerInvariant()) { continue }
+        $ok = Test-UninstallFolderDeletable -Path $t -Roots $roots -AllowBinaries:$AllowBinaries
+        if (-not $ok) { continue }
+        # rd /s /q removes junctions without following them (Remove-Item -Recurse in PS 5.1 may follow)
+        & cmd.exe /d /c ('rd /s /q "' + $t + '"') 2>$null | Out-Null
+        if (-not (Test-Path -ErrorAction SilentlyContinue -LiteralPath $t)) { [void]$removed.Add($t) }
+    }
+    return @($removed)
+}
+
+function Show-UninstallWarningBox {
+    param([bool]$HasDangerous)
+    $w = Get-ConsoleWidth
+    $line = (U "\u2550") * $w
+    Write-Host ""
+    Write-Host $line -ForegroundColor Red
+    Write-Host (U "  [!] C\u1EA2NH B\u00C1O: C\u00C1C PH\u1EA6N M\u1EC0M / TH\u01AF M\u1EE4C TR\u00CAN S\u1EBC B\u1ECA G\u1EE0 B\u1ECE V\u00C0 XO\u00C1 S\u1EA0CH, KH\u00D4NG TH\u1EC2 HO\u00C0N T\u00C1C!") -ForegroundColor Red
+    Write-Host (U "  [!] H\u00E3y KI\u1EC2M TRA & SAO L\u01AFU d\u1EEF li\u1EC7u quan tr\u1ECDng (b\u1EA3n v\u1EBD, t\u00E0i li\u1EC7u, gi\u1EA5y ph\u00E9p/serial, c\u1EA5u h\u00ECnh) tr\u01B0\u1EDBc khi xo\u00E1.") -ForegroundColor Yellow
+    Write-Host (U "  [!] \u0110\u00F3ng to\u00E0n b\u1ED9 ph\u1EA7n m\u1EC1m \u0111ang m\u1EDF. M\u00E1y c\u00F3 th\u1EC3 c\u1EA7n kh\u1EDFi \u0111\u1ED9ng l\u1EA1i sau khi g\u1EE1.") -ForegroundColor Yellow
+    Write-Host (U "  [i] Driver, Visual C++, .NET, WebView2, Windows Defender v\u00E0 d\u1EEF li\u1EC7u c\u00E1 nh\u00E2n (Desktop, Documents...) KH\u00D4NG b\u1ECB \u0111\u1EE5ng t\u1EDBi.") -ForegroundColor Gray
+    if ($HasDangerous) {
+        Write-Host (U "  [!] C\u00F3 m\u1EE5c Windows.old / Th\u00E0nh ph\u1EA7n Windows: s\u1EBD ph\u1EA3i x\u00E1c nh\u1EADn l\u1EA7n 2 b\u1EB1ng c\u00E1ch g\u00F5 ch\u1EEF XOA.") -ForegroundColor Red
+    }
+    Write-Host $line -ForegroundColor Red
+}
+
+function Start-UninstallWizard {
+    Write-SectionHeader -Title (U "G\u1EE0 C\u00C0I \u0110\u1EB6T S\u1EA0CH PH\u1EA6N M\u1EC0M (QUY\u1EC0N ADMINISTRATOR)") -Subtitle (U "Ch\u1ECDn danh m\u1EE5c -> Xem tr\u01B0\u1EDBc -> C\u1EA3nh b\u00E1o -> X\u00E1c nh\u1EADn Y/N -> G\u1EE1 t\u1EF1 \u0111\u1ED9ng -> B\u00E1o c\u00E1o + Nh\u1EADt k\u00FD tr\u00EAn Desktop")
+    if (-not $Script:IsWindowsOs) {
+        Write-Host (U "  [!] Ch\u1EE9c n\u0103ng g\u1EE1 c\u00E0i \u0111\u1EB7t ch\u1EC9 ch\u1EA1y tr\u00EAn Windows.") -ForegroundColor Yellow
+        return
+    }
+    if (-not (Test-IsAdministrator)) {
+        Write-Host (U "  [!] C\u1EA7n quy\u1EC1n Administrator \u0111\u1EC3 g\u1EE1 c\u00E0i \u0111\u1EB7t. H\u00E3y ch\u1EA1y l\u1EA1i v\u00E0 \u0111\u1ED3ng \u00FD UAC.") -ForegroundColor Yellow
+        return
+    }
+    $defs = Get-UninstallCategoryDefinitions
+    $winOldPath = Join-Path ([string]$env:SystemDrive + "\") "Windows.old"
+    while ($true) {
+        Write-Host (U "  [*] \u0110ang qu\u00E9t danh s\u00E1ch ph\u1EA7n m\u1EC1m \u0111\u00E3 c\u00E0i...") -ForegroundColor DarkGray
+        $entries = Get-UninstallRegistryEntries
+        $comps = Get-WindowsComponentTargets -Entries $entries
+        $winOldExists = Test-Path -ErrorAction SilentlyContinue -LiteralPath $winOldPath
+        Write-Host ""
+        Write-Host (U "  CH\u1ECCN DANH M\u1EE4C C\u1EA6N G\u1EE0 S\u1EA0CH (c\u00F3 th\u1EC3 ch\u1ECDn nhi\u1EC1u, v\u00ED d\u1EE5: 1,3,5):") -ForegroundColor Cyan
+        foreach ($d in $defs) {
+            $found = ""
+            switch ($d.Kind) {
+                "Apps"       { $found = (U "ph\u00E1t hi\u1EC7n: ") + @(Get-UninstallCandidates -Entries $entries -CategoryId $d.Id).Count }
+                "WindowsOld" { if ($winOldExists) { $found = U "C\u00D3" } else { $found = U "kh\u00F4ng c\u00F3" } }
+                "WinComponents" {
+                    $n = 0
+                    if (-not [string]::IsNullOrWhiteSpace($comps.EdgeFile)) { $n++ }
+                    if (@($comps.CopilotPackages).Count -gt 0) { $n++ }
+                    if (-not [string]::IsNullOrWhiteSpace($comps.OneDriveFile)) { $n++ }
+                    $found = (U "ph\u00E1t hi\u1EC7n: ") + $n + "/3"
+                }
+            }
+            $color = "White"
+            if ($d.Id -in @(5, 9)) { $color = "Red" }
+            Write-Host ("   [{0}] {1}  ({2})" -f $d.Id, $d.Title, $found) -ForegroundColor $color
+        }
+        Write-Host (U "   [0] Quay l\u1EA1i Menu ch\u00EDnh") -ForegroundColor Gray
+        $pick = Read-Host (U "  Nh\u1EADp danh m\u1EE5c")
+        if ([string]::IsNullOrWhiteSpace($pick) -or $pick.Trim() -eq "0") { return }
+        $cats = @(ConvertTo-SelectionList -Text $pick -Max 9)
+        if ($cats.Count -eq 0) {
+            Write-Host (U "  [!] L\u1EF1a ch\u1ECDn kh\u00F4ng h\u1EE3p l\u1EC7.") -ForegroundColor Yellow
+            continue
+        }
+        $compChoices = @()
+        if ($cats -contains 9) {
+            Write-Host (U "   Th\u00E0nh ph\u1EA7n Windows: [1] Microsoft Edge   [2] Copilot   [3] OneDrive") -ForegroundColor Cyan
+            Write-Host (U "   L\u01B0u \u00FD: Edge c\u00F3 th\u1EC3 b\u1ECB Microsoft ch\u1EB7n g\u1EE1 (ngo\u00E0i EEA) v\u00E0 Windows Update c\u00F3 th\u1EC3 c\u00E0i l\u1EA1i; WebView2 lu\u00F4n \u0111\u01B0\u1EE3c gi\u1EEF. OneDrive: t\u1EC7p ch\u1EC9 l\u01B0u tr\u00EAn m\u00E2y s\u1EBD kh\u00F4ng c\u00F2n truy c\u1EADp offline, th\u01B0 m\u1EE5c OneDrive c\u1EE7a b\u1EA1n KH\u00D4NG b\u1ECB xo\u00E1.") -ForegroundColor DarkYellow
+            $cp = Read-Host (U "  Ch\u1ECDn th\u00E0nh ph\u1EA7n (v\u00ED d\u1EE5 2,3 - Enter = t\u1EA5t c\u1EA3)")
+            if ([string]::IsNullOrWhiteSpace($cp)) { $compChoices = @(1, 2, 3) } else { $compChoices = @(ConvertTo-SelectionList -Text $cp -Max 3) }
+        }
+
+        $plan = @(New-UninstallPlan -Entries $entries -Categories $cats -ComponentChoices $compChoices -Components $comps -WindowsOldPath $winOldPath -WindowsOldExists $winOldExists)
+        if ($plan.Count -eq 0) {
+            Write-Host (U "  [i] Kh\u00F4ng ph\u00E1t hi\u1EC7n ph\u1EA7n m\u1EC1m / th\u01B0 m\u1EE5c n\u00E0o thu\u1ED9c danh m\u1EE5c \u0111\u00E3 ch\u1ECDn.") -ForegroundColor Green
+            continue
+        }
+
+        $rows = New-Object System.Collections.ArrayList
+        $idx = 0
+        foreach ($p in $plan) {
+            $idx++
+            $mode = U "C\u00F3 giao di\u1EC7n (b\u1EA5m tay)"
+            if ($p.Kind -eq "WindowsOld") { $mode = (U "Xo\u00E1 th\u01B0 m\u1EE5c: ") + [string]$p.Extra }
+            elseif ($p.Kind -eq "Copilot") { $mode = "Remove-AppxPackage (" + @($p.Extra).Count + " package)" }
+            elseif ($null -ne $p.Command -and $p.Command.Silent) { $mode = (U "T\u1EF1 \u0111\u1ED9ng \u1EA9n - ") + $p.Command.Method }
+            $tone = "Warn"
+            if ($p.CategoryId -in @(5, 9)) { $tone = "Bad" }
+            [void]$rows.Add((New-KvRow ((U "#{0}  [M\u1EE5c {1}]") -f $idx, $p.CategoryId) ("{0} {1}  |  {2}" -f $p.Name, $p.Version, $mode) $tone))
+        }
+        Write-SectionHeader -Title (U "XEM TR\u01AF\u1EDAC DANH S\u00C1CH S\u1EBC G\u1EE0 ($($plan.Count) m\u1EE5c)")
+        Write-KeyValueTable -Rows @($rows) -KeyWidth 18
+        $planNames = @($plan | ForEach-Object { $_.Name })
+        $remainPre = @($entries | Where-Object { $planNames -notcontains $_.Name })
+        $prevDirs = @(Get-UninstallLeftoverCandidates -Items $plan -RemainingEntries $remainPre)
+        $prevAppData = @(Get-UninstallLeftoverCandidates -Items $plan -RemainingEntries $remainPre -AppData)
+        if ($prevDirs.Count -gt 0) {
+            Write-Host (U "  Th\u01B0 m\u1EE5c c\u00E0i \u0111\u1EB7t s\u1EBD \u0111\u01B0\u1EE3c d\u1ECDn n\u1EBFu c\u00F2n s\u00F3t sau khi g\u1EE1 (ch\u1EC9 khi b\u00EAn trong kh\u00F4ng c\u00F2n file .exe/.dll):") -ForegroundColor Yellow
+            foreach ($pd in $prevDirs) { Write-Host ("    - " + $pd) -ForegroundColor DarkYellow }
+        }
+
+        $needSecond = (@($plan | Where-Object { $_.CategoryId -in @(5, 9) }).Count -gt 0)
+        Show-UninstallWarningBox -HasDangerous $needSecond
+        $a1 = Read-Host (U "  B\u1EA1n \u0111\u00E3 ki\u1EC3m tra d\u1EEF li\u1EC7u v\u00E0 \u0110\u1ED2NG \u00DD g\u1EE1 s\u1EA1ch? (Y = \u0110\u1ED3ng \u00FD / N = Hu\u1EF7)")
+        $a2 = ""
+        if ($needSecond -and $a1 -match '^(?i)(Y|YES|CO)$') {
+            $a2 = Read-Host (U "  X\u00C1C NH\u1EACN L\u1EA6N 2: g\u00F5 ch\u1EEF XOA \u0111\u1EC3 ti\u1EBFp t\u1EE5c (g\u00F5 kh\u00E1c = Hu\u1EF7)")
+        }
+        if (-not (Test-UninstallConfirmation -FirstAnswer $a1 -SecondAnswer $a2 -NeedSecond $needSecond)) {
+            Write-Host (U "  [OK] \u0110\u00E3 hu\u1EF7. Kh\u00F4ng c\u00F3 thay \u0111\u1ED5i n\u00E0o tr\u00EAn m\u00E1y.") -ForegroundColor Green
+            continue
+        }
+        $withAppData = $false
+        if ($prevAppData.Count -gt 0) {
+            Write-Host (U "  Th\u01B0 m\u1EE5c c\u1EA5u h\u00ECnh ng\u01B0\u1EDDi d\u00F9ng (AppData) c\u00F3 th\u1EC3 xo\u00E1 th\u00EAm:") -ForegroundColor Yellow
+            foreach ($pa in $prevAppData) { Write-Host ("    - " + $pa) -ForegroundColor DarkYellow }
+            $ad = Read-Host (U "  Xo\u00E1 lu\u00F4n c\u1EA5u h\u00ECnh ng\u01B0\u1EDDi d\u00F9ng (AppData) c\u1EE7a c\u00E1c ph\u1EA7n m\u1EC1m n\u00E0y? (Y = Xo\u00E1 / Enter = Gi\u1EEF l\u1EA1i)")
+            $withAppData = ($ad -match '^(?i)Y')
+        }
+
+        Write-Host (U "  [*] \u0110ang t\u1EA1o \u0111i\u1EC3m kh\u00F4i ph\u1EE5c h\u1EC7 th\u1ED1ng (System Restore Point)...") -ForegroundColor Cyan
+        $rp = New-UninstallSystemRestorePoint
+        if ($rp -eq 0) {
+            Write-Host (U "  [OK] \u0110\u00E3 g\u1EEDi y\u00EAu c\u1EA7u t\u1EA1o \u0111i\u1EC3m kh\u00F4i ph\u1EE5c (Windows ch\u1EC9 cho t\u1EA1o 1 \u0111i\u1EC3m / 24 gi\u1EDD).") -ForegroundColor Green
+        } else {
+            Write-Host (U "  [!] Kh\u00F4ng t\u1EA1o \u0111\u01B0\u1EE3c \u0111i\u1EC3m kh\u00F4i ph\u1EE5c (System Protection \u0111ang t\u1EAFt?). V\u1EABn ti\u1EBFp t\u1EE5c theo x\u00E1c nh\u1EADn c\u1EE7a b\u1EA1n.") -ForegroundColor Yellow
+        }
+
+        $results = @(Invoke-UninstallPlan -Plan $plan)
+        $afterEntries = Get-UninstallRegistryEntries
+        $afterComps = Get-WindowsComponentTargets -Entries $afterEntries
+        # Some uninstallers (NSIS, OneDriveSetup) finish in a background child process: wait up to 15 s
+        for ($wait = 0; $wait -lt 15; $wait++) {
+            $pending = @($results | Where-Object { ($_.ExitCode -eq 0) -and (Test-UninstallItemStillPresent -Item $_.Item -AfterEntries $afterEntries -AfterComponents $afterComps) })
+            if ($pending.Count -eq 0) { break }
+            if ($wait -eq 0) { Write-Host (U "  [*] \u0110ang ch\u1EDD tr\u00ECnh g\u1EE1 ch\u1EA1y n\u1EC1n ho\u00E0n t\u1EA5t...") -ForegroundColor DarkGray }
+            Start-Sleep -Seconds 1
+            $afterEntries = Get-UninstallRegistryEntries
+            $afterComps = Get-WindowsComponentTargets -Entries $afterEntries
+        }
+
+        $report = New-Object System.Collections.ArrayList
+        $logLines = New-Object System.Collections.ArrayList
+        [void]$logLines.Add((U "NH\u1EACT K\u00DD G\u1EE0 C\u00C0I \u0110\u1EB6T S\u1EA0CH PH\u1EA6N M\u1EC0M - ") + (Get-Date).ToString("dd/MM/yyyy HH:mm:ss") + " - " + [Environment]::MachineName)
+        [void]$logLines.Add($Script:CopyrightText)
+        [void]$logLines.Add("")
+        $removedItems = New-Object System.Collections.ArrayList
+        $needReboot = $false
+        foreach ($r in $results) {
+            $it = $r.Item
+            $still = Test-UninstallItemStillPresent -Item $it -AfterEntries $afterEntries -AfterComponents $afterComps
+            $code = $r.ExitCode
+            $status = ""
+            $tone = "Good"
+            if ($code -in @(3010, 1641)) { $needReboot = $true }
+            if (-not $still) {
+                $status = U "\u0110\u00C3 G\u1EE0 S\u1EA0CH"
+                if ($code -in @(3010, 1641)) { $status = U "\u0110\u00C3 G\u1EE0 - C\u1EA6N KH\u1EDEI \u0110\u1ED8NG L\u1EA0I" }
+                [void]$removedItems.Add($it)
+            } elseif ($code -in @(3010, 1641)) {
+                $status = U "Ch\u1EDD kh\u1EDFi \u0111\u1ED9ng l\u1EA1i \u0111\u1EC3 ho\u00E0n t\u1EA5t (m\u00E3 $code)"; $tone = "Warn"
+            } else {
+                $status = U "CH\u01AFA G\u1EE0 \u0110\u01AF\u1EE2C (m\u00E3 $code)"; $tone = "Bad"
+                if ($it.Kind -eq "Edge") { $status = $status + (U " - Microsoft c\u00F3 th\u1EC3 \u0111ang ch\u1EB7n g\u1EE1 Edge t\u1EA1i khu v\u1EF1c n\u00E0y") }
+                $hint = Get-UninstallOfficialToolHint -Name $it.Name
+                if (-not [string]::IsNullOrWhiteSpace($hint)) { $status = $status + (U " | C\u00F4ng c\u1EE5 ch\u00EDnh h\u00E3ng: ") + $hint }
+            }
+            [void]$report.Add((New-KvRow ("{0} {1}" -f $it.Name, $it.Version) $status $tone))
+            [void]$logLines.Add(("[{0}] {1} {2} => {3}" -f $it.Kind, $it.Name, $it.Version, $status))
+        }
+        $postDirs = @(Get-UninstallLeftoverCandidates -Items @($removedItems) -RemainingEntries $afterEntries)
+        $left = @(Remove-UninstallLeftovers -Paths $postDirs -ApprovedPaths $prevDirs)
+        if ($withAppData) {
+            $postAd = @(Get-UninstallLeftoverCandidates -Items @($removedItems) -RemainingEntries $afterEntries -AppData)
+            $left += @(Remove-UninstallLeftovers -Paths $postAd -ApprovedPaths $prevAppData -AllowBinaries)
+        }
+        foreach ($lp in $left) { [void]$logLines.Add((U "[D\u1ECDn th\u01B0 m\u1EE5c s\u00F3t] ") + $lp) }
+
+        Write-SectionHeader -Title (U "K\u1EBET QU\u1EA2 G\u1EE0 C\u00C0I \u0110\u1EB6T")
+        Write-KeyValueTable -Rows @($report) -KeyWidth 40
+        Write-Host (U "  [i] \u0110\u00E3 d\u1ECDn $($left.Count) th\u01B0 m\u1EE5c c\u00F2n s\u00F3t l\u1EA1i.") -ForegroundColor Gray
+        if ($needReboot) {
+            Write-Host (U "  [!] Vui l\u00F2ng KH\u1EDEI \u0110\u1ED8NG L\u1EA0I m\u00E1y \u0111\u1EC3 ho\u00E0n t\u1EA5t vi\u1EC7c g\u1EE1.") -ForegroundColor Yellow
+        }
+        try {
+            $desk = [Environment]::GetFolderPath("Desktop")
+            if ([string]::IsNullOrWhiteSpace($desk)) { $desk = [System.IO.Path]::GetTempPath() }
+            $logPath = Join-Path $desk ("RinPC_GoCaiDat_" + (Get-Date).ToString("yyyyMMdd_HHmmss") + ".txt")
+            [System.IO.File]::WriteAllLines($logPath, [string[]]@($logLines), (New-Object System.Text.UTF8Encoding($true)))
+            Write-Host (U "  [OK] Nh\u1EADt k\u00FD \u0111\u00E3 l\u01B0u: $logPath") -ForegroundColor Green
+        } catch {
+        }
+        [void](Read-Host (U "  Nh\u1EA5n Enter \u0111\u1EC3 quay l\u1EA1i danh m\u1EE5c g\u1EE1 c\u00E0i \u0111\u1EB7t"))
+    }
+}
+
+# ---------------------------------------------------------------------------
 # 11. AUTOMATED SELF-TEST SUITE (-SELFTEST FOR CI & CROSS-PLATFORM VERIFY)
 # ---------------------------------------------------------------------------
 function Invoke-RinPcSelfTest {
@@ -4651,8 +5644,102 @@ function Invoke-RinPcSelfTest {
         }
     }
 
+    # Tests 14-17: Software Uninstaller safety (pure functions on mocked registry, 0 real execution)
+    try {
+        $mk = @(
+            (New-UninstallEntry -Name "AutoCAD 2018 - English" -Publisher "Autodesk" -UninstallString '"C:\Program Files\Autodesk\AutoCAD 2018\Setup\Setup.exe" /P {28B89EEF-1001-0000-0102-CF3F3A09B77D}' -RegistryPath "HKLM64\AutoCAD 2018"),
+            (New-UninstallEntry -Name "Autodesk AutoCAD 2024" -Publisher "Autodesk, Inc." -UninstallString '"C:\Program Files\Autodesk\AdODIS\V1\Installer.exe" -i uninstall --trigger_point system -m "C:\ProgramData\Autodesk\ODIS\metadata\{X}\bundleManifest.xml"' -RegistryPath "HKLM64\ACAD2024"),
+            (New-UninstallEntry -Name "Autodesk Genuine Service" -Publisher "Autodesk" -UninstallString 'MsiExec.exe /X{11111111-2222-3333-4444-555555555555}' -WindowsInstaller 1 -KeyName "{11111111-2222-3333-4444-555555555555}" -RegistryPath "HKLM64\{11111111-2222-3333-4444-555555555555}"),
+            (New-UninstallEntry -Name "Foxit PDF Reader" -Publisher "Foxit Software Inc." -UninstallString '"C:\Program Files (x86)\Foxit Software\Foxit PDF Reader\unins000.exe"' -RegistryPath "HKLM32\Foxit_is1"),
+            (New-UninstallEntry -Name "McAfee LiveSafe" -Publisher "McAfee, LLC" -UninstallString '"C:\Program Files\McAfee\MSC\mcuihost.exe" /body:misp://MSCJsRes.dll::uninstall.html /id:uninstall' -RegistryPath "HKLM64\MSC"),
+            (New-UninstallEntry -Name "Adobe Photoshop 2024" -Publisher "Adobe Inc." -UninstallString '"C:\Program Files (x86)\Common Files\Adobe\Adobe Desktop Common\HDBox\Uninstaller.exe" --uninstall=1 --sapCode=PHSP --productVersion=25.0 --productPlatform=win64 --productAdobeCode={PHSP-25.0-64-ADBEADBEADBEADBEADBEA} --productName="Photoshop" --mode=0' -RegistryPath "HKLM32\PHSP_25_0"),
+            (New-UninstallEntry -Name "Microsoft 365 Apps for business - vi-vn" -Publisher "Microsoft Corporation" -UninstallString '"C:\Program Files\Common Files\Microsoft Shared\ClickToRun\OfficeClickToRun.exe" scenario=install scenariosubtype=ARP sourcetype=None productstoremove=O365BusinessRetail.16_vi-vn_x-none culture=vi-vn version.16=16.0' -RegistryPath "HKLM64\O365BusinessRetail - vi-vn"),
+            (New-UninstallEntry -Name "Armoury Crate" -Publisher "ASUSTeK COMPUTER INC." -UninstallString '"C:\Program Files\ASUS\ARMOURY CRATE\uninstall.exe"' -RegistryPath "HKLM64\ArmouryCrate"),
+            (New-UninstallEntry -Name "Microsoft Visual C++ 2015-2022 Redistributable (x64)" -Publisher "Microsoft Corporation" -UninstallString '"C:\ProgramData\Package Cache\{X}\VC_redist.x64.exe" /uninstall' -RegistryPath "HKLM32\VC"),
+            (New-UninstallEntry -Name "Microsoft .NET Runtime - 8.0.11 (x64)" -Publisher "Microsoft Corporation" -UninstallString 'MsiExec.exe /X{22222222-2222-3333-4444-555555555555}' -WindowsInstaller 1 -RegistryPath "HKLM64\NET"),
+            (New-UninstallEntry -Name "Microsoft Edge WebView2 Runtime" -Publisher "Microsoft Corporation" -UninstallString '"C:\Program Files (x86)\Microsoft\EdgeWebView\Application\131.0\Installer\setup.exe" --uninstall --msedgewebview --system-level' -RegistryPath "HKLM32\WebView2"),
+            (New-UninstallEntry -Name "NVIDIA Graphics Driver 566.36" -Publisher "NVIDIA Corporation" -UninstallString '"C:\Windows\SysWOW64\RunDll32.EXE" "C:\Program Files\NVIDIA Corporation\Installer2\InstallerCore\NVI2.DLL",UninstallPackage Display.Driver' -RegistryPath "HKLM64\NVDrv"),
+            (New-UninstallEntry -Name "Realtek Audio Driver" -Publisher "Realtek Semiconductor Corp." -UninstallString '"C:\Program Files (x86)\InstallShield Installation Information\{X}\Setup.exe" -remove' -RegistryPath "HKLM32\RTK"),
+            (New-UninstallEntry -Name "Intel(R) Management Engine Components" -Publisher "Intel Corporation" -UninstallString '"C:\Program Files (x86)\Intel\Intel(R) Management Engine Components\Uninstall\setup.exe" -uninstall' -RegistryPath "HKLM32\IME"),
+            (New-UninstallEntry -Name "Windows Defender Antivirus Platform" -Publisher "Microsoft Corporation" -UninstallString 'MsiExec.exe /X{33333333-2222-3333-4444-555555555555}' -WindowsInstaller 1 -RegistryPath "HKLM64\WD"),
+            (New-UninstallEntry -Name "Bkav CA Token Manager" -Publisher "Bkav Corporation" -UninstallString '"C:\Program Files\BkavCA\uninstall.exe"' -RegistryPath "HKLM32\BkavCA"),
+            (New-UninstallEntry -Name "ABBYY Lingvo x6" -Publisher "ABBYY" -UninstallString 'MsiExec.exe /X{44444444-2222-3333-4444-555555555555}' -WindowsInstaller 1 -RegistryPath "HKLM32\Lingvo"),
+            (New-UninstallEntry -Name "Microsoft Office 2010 Primary Interop Assemblies" -Publisher "Microsoft Corporation" -UninstallString 'MsiExec.exe /X{55555555-2222-3333-4444-555555555555}' -WindowsInstaller 1 -RegistryPath "HKLM32\PIA"),
+            (New-UninstallEntry -Name "Comodo Dragon" -Publisher "COMODO" -UninstallString '"C:\Program Files\Comodo\Dragon\uninstall.exe"' -RegistryPath "HKLM32\Dragon")
+        )
+        $allPicked = @()
+        foreach ($cid in @(1, 2, 3, 4, 6, 7, 8)) { $allPicked += @(Get-UninstallCandidates -Entries $mk -CategoryId $cid | ForEach-Object { $_.Name }) }
+        $protectedLeak = @($allPicked | Where-Object { $_ -match '(Visual C\+\+|\.NET|WebView2|Graphics Driver|Realtek|Management Engine|Defender|Bkav CA|Lingvo|Interop|Comodo Dragon)' })
+        $mustHave = @("AutoCAD 2018 - English", "Autodesk AutoCAD 2024", "Autodesk Genuine Service", "Foxit PDF Reader", "McAfee LiveSafe", "Adobe Photoshop 2024", "Microsoft 365 Apps for business - vi-vn", "Armoury Crate")
+        $missing = @($mustHave | Where-Object { $allPicked -notcontains $_ })
+        $mkRevit = $mk + @(New-UninstallEntry -Name "Autodesk Revit 2024" -Publisher "Autodesk" -UninstallString '"C:\x\Installer.exe"' -RegistryPath "HKLM64\Revit")
+        $sharedKept = (@(Get-UninstallCandidates -Entries $mkRevit -CategoryId 1 | Where-Object { $_.Name -eq "Autodesk Genuine Service" }).Count -eq 0)
+        $noAcad = @($mk | Where-Object { $_.Name -notmatch 'AutoCAD' })
+        $sharedKept = $sharedKept -and (@(Get-UninstallCandidates -Entries $noAcad -CategoryId 1).Count -eq 0)
+        Assert-Test "14. Uninstaller deny-list protects VC++/.NET/WebView2/Drivers/Defender/Bkav CA Token & detects 8/8 targets (Autodesk shared rules)" (($protectedLeak.Count -eq 0) -and ($missing.Count -eq 0) -and $sharedKept) ("Leak: " + ($protectedLeak -join "; ") + " | Missing: " + ($missing -join "; ") + " | SharedKept=$sharedKept")
+
+        $cMsi  = New-UninstallCommand $mk[2]
+        $cInno = New-UninstallCommand $mk[3]
+        $cOdis = New-UninstallCommand $mk[1]
+        $cHd   = New-UninstallCommand $mk[5]
+        $cC2r  = New-UninstallCommand $mk[6]
+        $cMcA  = New-UninstallCommand $mk[4]
+        $cNsis = New-UninstallCommand $mk[7]
+        $cmdOk = (
+            ($cMsi.FilePath -eq "msiexec.exe") -and ($cMsi.Arguments -eq "/x {11111111-2222-3333-4444-555555555555} /qn /norestart") -and
+            ($cInno.Method -eq "InnoSetup") -and ($cInno.Arguments -match '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART') -and ($cInno.FilePath -match 'unins000\.exe$') -and
+            ($cOdis.Method -eq "AutodeskODIS") -and ($cOdis.Arguments.StartsWith("-q -i uninstall")) -and
+            ($cHd.Method -eq "AdobeHDBox") -and ($cHd.Arguments -eq "--uninstall=1 --sapCode=PHSP --baseVersion=25.0 --platform=win64 --deleteUserPreferences=false") -and
+            ($cC2r.Method -eq "OfficeC2R") -and ($cC2r.Arguments.EndsWith("DisplayLevel=False")) -and
+            ($cMcA.Silent -eq $false) -and ($cMcA.FilePath -match 'mcuihost\.exe$') -and
+            ($cNsis.Method -eq "NSIS") -and ($cNsis.Arguments -eq "/S")
+        )
+        Assert-Test "15. Uninstall command builder: MSI / Inno / Autodesk ODIS / Adobe HDBox / Office C2R / NSIS / interactive fallback" $cmdOk ("MSI=[$($cMsi.Arguments)] INNO=[$($cInno.Arguments)] ODIS=[$($cOdis.Arguments)] HD=[$($cHd.Arguments)] C2R=[$($cC2r.Method)] NSIS=[$($cNsis.Arguments)]")
+
+        $roots = @("C:\Program Files", "C:\Program Files (x86)", "C:\ProgramData")
+        $prot  = @("C:\Windows", "C:\Users\nv\Documents", "C:\Users\nv\Desktop", "C:\Program Files\Common Files")
+        $guardOk = (
+            (Test-SafeWindowsOldPath -Path "C:\Windows.old" -SystemDrive "C:" -SystemRoot "C:\Windows") -and
+            (-not (Test-SafeWindowsOldPath -Path "C:\Windows" -SystemDrive "C:" -SystemRoot "C:\Windows")) -and
+            (-not (Test-SafeWindowsOldPath -Path "C:\" -SystemDrive "C:" -SystemRoot "C:\Windows")) -and
+            (-not (Test-SafeWindowsOldPath -Path "D:\Windows.old" -SystemDrive "C:" -SystemRoot "C:\Windows")) -and
+            (-not (Test-SafeWindowsOldPath -Path "C:\Windows.old\..\Windows" -SystemDrive "C:" -SystemRoot "C:\Windows")) -and
+            (Test-SafeLeftoverPath -Path "C:\Program Files (x86)\Foxit Software\Foxit PDF Reader" -AllowedRoots $roots -ProtectedPaths $prot) -and
+            (-not (Test-SafeLeftoverPath -Path "C:\Program Files" -AllowedRoots $roots -ProtectedPaths $prot)) -and
+            (-not (Test-SafeLeftoverPath -Path "C:\Program Files\Adobe" -AllowedRoots $roots -ProtectedPaths $prot)) -and
+            (-not (Test-SafeLeftoverPath -Path "C:\Program Files\Common Files\Adobe\X" -AllowedRoots $roots -ProtectedPaths $prot)) -and
+            (-not (Test-SafeLeftoverPath -Path "C:\Users\nv\Documents\BanVe" -AllowedRoots $roots -ProtectedPaths $prot)) -and
+            (-not (Test-SafeLeftoverPath -Path "C:\Windows\System32" -AllowedRoots $roots -ProtectedPaths $prot)) -and
+            (-not (Test-SafeLeftoverPath -Path "C:\Program Files\Foxit\..\..\Windows" -AllowedRoots $roots -ProtectedPaths $prot)) -and
+            (-not (Test-SafeLeftoverPath -Path "C:\Program Files\COMMON~1\Adobe" -AllowedRoots $roots -ProtectedPaths $prot)) -and
+            (-not (Test-SafeLeftoverPath -Path "C:\Program Files\Adobe." -AllowedRoots $roots -ProtectedPaths $prot)) -and
+            (-not (Test-SafeLeftoverPath -Path "C:\Program Files\Microsoft Office" -AllowedRoots $roots -ProtectedPaths $prot)) -and
+            (-not (Test-SafeLeftoverPath -Path "C:\Program Files (x86)\Foxit Software" -AllowedRoots $roots -ProtectedPaths $prot)) -and
+            (Test-PathIsUnderOrEqual "\\?\C:\Program Files\Foxit Software\Editor" "C:\Program Files\Foxit Software")
+        )
+        Assert-Test "16. Path guards: Windows.old exact-match only & leftover cleanup never touches system / vendor-root / user-data / 8.3 / \\?\ paths" $guardOk "Path guard mismatch"
+
+        $Script:UninstallExecCount = 0
+        $dryPlan = @(New-UninstallPlan -Entries $mk -Categories @(1, 4, 7) -WindowsOldPath "C:\Windows.old" -WindowsOldExists $true)
+        $dryRes = @(Invoke-UninstallPlan -Plan $dryPlan -DryRun 6>$null)
+        $confOk = (
+            (-not (Test-UninstallConfirmation -FirstAnswer "N" -SecondAnswer "" -NeedSecond $false)) -and
+            (-not (Test-UninstallConfirmation -FirstAnswer "" -SecondAnswer "" -NeedSecond $false)) -and
+            (Test-UninstallConfirmation -FirstAnswer "y" -SecondAnswer "" -NeedSecond $false) -and
+            (-not (Test-UninstallConfirmation -FirstAnswer "Y" -SecondAnswer "" -NeedSecond $true)) -and
+            (-not (Test-UninstallConfirmation -FirstAnswer "Y" -SecondAnswer "XOAA" -NeedSecond $true)) -and
+            (Test-UninstallConfirmation -FirstAnswer "Y" -SecondAnswer "xoa" -NeedSecond $true) -and
+            ($dryPlan.Count -eq 5) -and ($dryRes.Count -eq 5) -and ($Script:UninstallExecCount -eq 0)
+        )
+        Assert-Test "17. Y/N + second XOA confirmation gate & dry-run plan executes 0 real uninstall processes" $confOk ("Plan=$($dryPlan.Count) Res=$($dryRes.Count) Exec=$($Script:UninstallExecCount)")
+    } catch {
+        Write-Host "  [FAIL] Unexpected exception in Uninstaller SelfTest: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "         At: $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red
+        $Script:SelfTestFailed++
+    }
+
     Write-Host ""
-    if ($Script:SelfTestFailed -eq 0 -and $Script:SelfTestPassed -ge 13) {
+    if ($Script:SelfTestFailed -eq 0 -and $Script:SelfTestPassed -ge 17) {
         Write-Host "  ==> ALL SELF-TESTS PASSED ($($Script:SelfTestPassed)/$($Script:SelfTestPassed)) - 0 ERRORS!" -ForegroundColor Green
         return 0
     } else {
@@ -4707,6 +5794,16 @@ function Invoke-SelectedOption {
             $shouldOpen = ($OpenReport -or $FromInteractiveMenu)
             [void](Export-AuditWordDocx -TargetFilePath $OutputPath -AutoOpen:$shouldOpen)
         }
+        { $_ -in @("9", "UNINSTALL") } {
+            if ($Script:IsWindowsOs -and (-not (Test-IsAdministrator))) {
+                Write-Host (U "  [*] G\u1EE1 c\u00E0i \u0111\u1EB7t ph\u1EA7n m\u1EC1m b\u1EAFt bu\u1ED9c quy\u1EC1n Administrator - \u0111ang y\u00EAu c\u1EA7u n\u00E2ng quy\u1EC1n (UAC)...") -ForegroundColor Cyan
+                $okUn = Request-AdminElevation -ResumeMode "9"
+                if ($okUn) { return "EXIT_AFTER_ELEVATE" }
+                Write-Host (U "  [!] Kh\u00F4ng c\u00F3 quy\u1EC1n Administrator - kh\u00F4ng th\u1EC3 g\u1EE1 c\u00E0i \u0111\u1EB7t.") -ForegroundColor Yellow
+            } else {
+                Start-UninstallWizard
+            }
+        }
         "A" {
             if (Test-IsAdministrator) {
                 Write-Host (U "  [OK] Phi\u00EAn hi\u1EC7n t\u1EA1i \u0110\u00C3 \u1EDE QUY\u1EC0N ADMINISTRATOR CAO NH\u1EA4T!") -ForegroundColor Green
@@ -4720,7 +5817,7 @@ function Invoke-SelectedOption {
         }
     }
 
-    if ($ExportWord -and $norm -notin @("8", "EXPORTWORD", "A")) {
+    if ($ExportWord -and $norm -notin @("8", "EXPORTWORD", "9", "UNINSTALL", "A")) {
         [void](Export-AuditWordDocx -TargetFilePath $OutputPath -AutoOpen:$OpenReport)
     }
     return "CONTINUE"
@@ -4750,6 +5847,7 @@ function Start-InteractiveMenu {
         Write-Host (U "   [6] Qu\u00E9t S\u00E2u To\u00E0n b\u1ED9 \u1ED4 \u0111\u0129a (Full Disk Deep Scan \u2014 Quy\u1EC1n h\u1EA1n cao nh\u1EA5t + Link t\u1EDBi File & L\u1EC7nh d\u1ECDn d\u1EB9p)") -ForegroundColor Red
         Write-Host (U "   [7] CH\u1EA0Y T\u1EA4T C\u1EA2 T\u1ED4NG H\u1EE2P A-Z (Ph\u1EA7n c\u1EE9ng [1] + B\u1EA3n quy\u1EC1n [4] + Qu\u00E9t B\u1EA3o m\u1EADt [5])") -ForegroundColor Green
         Write-Host (U "   [8] Xu\u1EA5t Bi\u00EAn b\u1EA3n Nghi\u1EC7m thu Ho\u00E0n ch\u1EC9nh ra File Microsoft Word (.DOCX \u2014 Xem & In nghi\u1EC7m thu ngay)") -ForegroundColor Cyan
+        Write-Host (U "   [9] G\u1EE0 C\u00C0I \u0110\u1EB6T S\u1EA0CH PH\u1EA6N M\u1EC0M (AutoCAD, Photoshop, Office, PDF, Windows.old, Adobe CC, Di\u1EC7t virus, Ti\u1EC7n \u00EDch h\u00E3ng, Edge/Copilot/OneDrive)") -ForegroundColor Red
         Write-Host (U "  \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500") -ForegroundColor DarkGray
         $isAdminNow = Test-IsAdministrator
         if ((-not $isAdminNow) -and $Script:IsWindowsOs) {
@@ -4758,9 +5856,9 @@ function Start-InteractiveMenu {
         Write-Host (U "   [0] Tho\u00E1t ch\u01B0\u01A1ng tr\u00ECnh") -ForegroundColor Gray
         Write-Host ""
 
-        $promptText = U "  Nh\u1EADp s\u1ED1 t\u00F9y ch\u1ECDn (0-8)"
+        $promptText = U "  Nh\u1EADp s\u1ED1 t\u00F9y ch\u1ECDn (0-9)"
         if ((-not $isAdminNow) -and $Script:IsWindowsOs) {
-            $promptText = U "  Nh\u1EADp s\u1ED1 t\u00F9y ch\u1ECDn (0-8 ho\u1EB7c A)"
+            $promptText = U "  Nh\u1EADp s\u1ED1 t\u00F9y ch\u1ECDn (0-9 ho\u1EB7c A)"
         }
         $pick = Read-Host $promptText
         if ([string]::IsNullOrWhiteSpace($pick)) { continue }
@@ -4778,7 +5876,7 @@ function Start-InteractiveMenu {
         }
 
         Write-Host ""
-        if ($pickTrim -notin @("8", "A", "a")) {
+        if ($pickTrim -notin @("8", "9", "A", "a")) {
             $expNow = Read-Host (U "  B\u1EA1n c\u00F3 mu\u1ED1n xu\u1EA5t ngay k\u1EBFt qu\u1EA3 ra Bi\u00EAn b\u1EA3n Microsoft Word (.docx) kh\u00F4ng? (Y = Xu\u1EA5t Word / Enter = Quay l\u1EA1i Menu)")
             if ($expNow -match '^[Yy]') {
                 [void](Export-AuditWordDocx -TargetFilePath $OutputPath -AutoOpen)
@@ -4803,4 +5901,8 @@ if ($Mode -eq "Interactive") {
 } else {
     Show-AppBanner
     $res = Invoke-SelectedOption -Choice $Mode
+    # After a UAC resume into [9], return to the main menu instead of closing the elevated window
+    if ($Script:IsWindowsOs -and ($Mode -in @("9", "Uninstall")) -and ($res -ne "EXIT_AFTER_ELEVATE")) {
+        Start-InteractiveMenu
+    }
 }
